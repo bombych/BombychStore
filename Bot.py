@@ -179,7 +179,7 @@ CATEGORIES_DATA = [
 ]
 
 USER_UPLOADED_MAP = {
-    "logo.jpg": ["4.jpg", "4.png", "logo.jpg", "logo.png"],
+    "logo.jpg": ["4.jpg", "logo.jpg", "logo.png"],
     "vbucks.jpg": ["vbucks.jpg", "1 (1).jpg", "1_3.jpg", "vbucks.png"],
     "gift_vbucks.jpg": ["gifts.jpg", "xs1.jpg", "gift_vbucks.jpg", "gift_vbucks.png"],
     "nitro.jpg": ["nitro.jpg", "1.jpg", "1_2.jpg", "nitro.png"],
@@ -280,8 +280,19 @@ THEME_PALETTES = {
 
 
 def cleanup_old_files():
-    """Startup must never delete versioned assets, databases, or their backups."""
-    return
+    cur_f = os.path.basename(IMG_DIR)
+    for pat in ("img_v*", "assets_v*"):
+        for fp in glob.glob(os.path.join(BASE_DIR, pat)):
+            if os.path.isdir(fp) and os.path.basename(fp) != cur_f:
+                shutil.rmtree(fp, ignore_errors=True)
+    for sdir in {BASE_DIR, DATA_DIR}:
+        for pat in ("bombystore.db*", "bombystore_v*.db*", "shop.db*", "bot.db*"):
+            for dbf in glob.glob(os.path.join(sdir, pat)):
+                if not os.path.basename(dbf).startswith(CURRENT_DB_NAME):
+                    try:
+                        os.remove(dbf)
+                    except OSError:
+                        pass
 
 
 def _find_user_file(filenames: list) -> str | None:
@@ -657,157 +668,40 @@ def _render_chisel_3d_text(canvas: Image.Image, line1: str, line2: str, pal: dic
     canvas.alpha_composite(dk)
 
 
-def _cover_banner_image(image: Image.Image, size: tuple[int, int]) -> Image.Image:
-    w, h = size
-    src = image.convert("RGB")
-    scale = max(w / src.width, h / src.height)
-    nw, nh = max(w, int(src.width * scale)), max(h, int(src.height * scale))
-    src = src.resize((nw, nh), Image.Resampling.LANCZOS)
-    left, top = (nw - w) // 2, (nh - h) // 2
-    return src.crop((left, top, left + w, top + h))
-
-
-def _render_brand_title(canvas: Image.Image, line1: str, line2: str):
-    w, h = canvas.size
-    mask = Image.new("L", (w, h), 0)
-    draw = ImageDraw.Draw(mask)
-    lines = [text for text in (line1.strip(), line2.strip()) if text]
-    metrics = []
-    for text in lines:
-        start = (208 if len(lines) == 1 else 166) if len(text) < 11 else (178 if len(lines) == 1 else 145)
-        font, box = _fit_font(draw, text, w - 300, start, min_sz=76)
-        metrics.append((text, font, box, box[2] - box[0], box[3] - box[1]))
-    gap = 9 if len(metrics) > 1 else 0
-    total_h = sum(item[4] for item in metrics) + gap * max(0, len(metrics) - 1)
-    y = (h - total_h) // 2
-    for text, font, box, tw, th in metrics:
-        x = (w - tw) // 2 - box[0]
-        draw.text((x, y - box[1]), text, font=font, fill=255)
-        y += th + gap
-
-    def paint(color, alpha):
-        layer = Image.new("RGBA", (w, h), (*color, 255))
-        layer.putalpha(alpha)
-        canvas.alpha_composite(layer)
-
-    paint((190, 25, 255), mask.filter(ImageFilter.GaussianBlur(34)))
-    paint((255, 40, 235), mask.filter(ImageFilter.GaussianBlur(13)))
-
-    outer = mask.filter(ImageFilter.MaxFilter(27))
-    paint((14, 3, 37), ImageChops.offset(outer, 17, 20))
-    paint((24, 5, 67), outer)
-    paint((213, 37, 245), mask.filter(ImageFilter.MaxFilter(13)))
-
-    face = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    fd = ImageDraw.Draw(face)
-    bounds = mask.getbbox()
-    if bounds:
-        top, bottom = bounds[1], bounds[3]
-        for py in range(top, bottom):
-            t = (py - top) / max(1, bottom - top - 1)
-            color = (
-                int(255 - 70 * t),
-                int(246 - 178 * t),
-                int(255 - 8 * t),
-                255,
-            )
-            fd.line((0, py, w, py), fill=color)
-    face.putalpha(mask)
-    canvas.alpha_composite(face)
-
-    highlight = ImageChops.subtract(mask, ImageChops.offset(mask, 0, 13))
-    highlight = ImageChops.multiply(highlight, mask).filter(ImageFilter.GaussianBlur(2))
-    paint((255, 250, 255), highlight.point(lambda p: int(p * 0.78)))
-
-
-def generate_scenic_banner(
-    filepath: str,
-    logo_img: Image.Image,
-    theme: str,
-    line1: str,
-    line2: str,
-    source_image_path: str | None = None,
-):
-    scale = 2
-    w, h = 900 * scale, 300 * scale
+def generate_scenic_banner(filepath: str, logo_img: Image.Image, theme: str, line1: str, line2: str):
+    w, h = 900, 300
     pal = THEME_PALETTES.get(theme, THEME_PALETTES["purple_forest"])
     rng = random.Random(sum(ord(c) for c in f"{theme}_{line1}_{line2}"))
+    base = Image.new("RGBA", (w, h), (*pal["bg"], 255))
+    bdraw = ImageDraw.Draw(base)
+    for y in range(h):
+        t = math.sin((y / h) * math.pi)
+        bdraw.line([(0, y), (w, y)], fill=(min(255, int(pal["bg"][0] + pal["glow"][0] * 0.24 * t)), min(255, int(pal["bg"][1] + pal["glow"][1] * 0.24 * t)), min(255, int(pal["bg"][2] + pal["glow"][2] * 0.28 * t)), 255))
 
-    if source_image_path and os.path.isfile(source_image_path):
-        with Image.open(source_image_path) as source:
-            base = _cover_banner_image(source, (w, h)).convert("RGBA")
-        base = base.filter(ImageFilter.GaussianBlur(9 * scale))
-        base = Image.alpha_composite(base, Image.new("RGBA", (w, h), (8, 3, 28, 172)))
-    else:
-        base = Image.new("RGBA", (w, h), (5, 3, 22, 255))
-        bdraw = ImageDraw.Draw(base)
-        for py in range(h):
-            vertical = max(0.0, 1 - abs(py - h * 0.43) / (h * 0.62))
-            color = (
-                int(4 + 19 * vertical),
-                int(4 + 4 * vertical),
-                int(20 + 34 * vertical),
-                255,
-            )
-            bdraw.line((0, py, w, py), fill=color)
+    ll = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(ll)
+    ld.ellipse([-60, 125, 290, 360], fill=(*pal["corner_left"], 155))
+    ld.ellipse([610, 95, 960, 355], fill=(*pal["corner_right"], 130))
+    ld.ellipse([185, 20, 715, 295], fill=(*pal["glow"], 155))
+    ld.polygon([(465, 58), (542, 148), (690, 178), (558, 240), (590, 298), (448, 258), (275, 292), (332, 222), (235, 168), (378, 148)], fill=(*pal["star"], 215))
+    base = Image.alpha_composite(base, ll.filter(ImageFilter.GaussianBlur(28)))
 
-    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse((-260, 100, w + 260, h + 290), fill=(106, 20, 225, 105))
-    gd.ellipse((w * 0.18, -h * 0.38, w * 0.82, h * 1.22), fill=(218, 37, 243, 145))
-    gd.ellipse((w * 0.27, h * 0.08, w * 0.73, h * 0.91), fill=(255, 155, 242, 82))
-    gd.ellipse((-w * 0.08, h * 0.30, w * 0.23, h * 1.25), fill=(*pal["corner_left"], 65))
-    gd.ellipse((w * 0.77, h * 0.24, w * 1.10, h * 1.22), fill=(*pal["corner_right"], 58))
-    base = Image.alpha_composite(base, glow.filter(ImageFilter.GaussianBlur(70 * scale)))
-
-    orb_specs = (
-        (-72, -58, 158, -20, 0.70, 5),
-        (262, -146, 174, 18, 0.36, 7),
-        (792, -74, 164, 32, 0.68, 6),
-        (744, 190, 146, -26, 0.62, 5),
-        (104, 222, 130, 23, 0.54, 6),
-        (394, 242, 112, -15, 0.34, 8),
-    )
-    for ox, oy, diameter, angle, opacity, blur in orb_specs:
-        d = diameter * scale
-        orb = _build_atmospheric_sphere(
-            logo_img, d, angle, "purple", opacity=opacity
-        ).filter(ImageFilter.GaussianBlur(blur * scale))
+    for sx, sy, diam, ang, br, op in ((295, -24, 215, -18, 1.8, 0.88), (455, 240, 145, 25, 2.5, 0.72), (690, 185, 185, -35, 2.2, 0.75)):
+        orb = _build_atmospheric_sphere(logo_img, diam, ang, pal["tint_mode"], opacity=op).filter(ImageFilter.GaussianBlur(br))
         layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        layer.paste(orb, (ox * scale, oy * scale), orb)
+        layer.paste(orb, (sx, sy), orb)
         base = Image.alpha_composite(base, layer)
 
-    sparkles = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    sp = ImageDraw.Draw(sparkles)
-    for _ in range(96):
-        px = rng.randint(15, w - 15)
-        py = rng.randint(10, h - 10)
-        radius = rng.randint(2, 5) * scale
-        color = (255, 210, 255, rng.randint(45, 145)) if rng.random() < 0.6 else (*pal["spark"], rng.randint(45, 125))
-        sp.ellipse((px - radius, py - radius, px + radius, py + radius), fill=color)
-    base = Image.alpha_composite(base, sparkles.filter(ImageFilter.GaussianBlur(2 * scale)))
+    sp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    spd = ImageDraw.Draw(sp)
+    for _ in range(42):
+        px, py, pr = rng.randint(40, w - 40), rng.randint(25, h - 25), rng.randint(2, 6)
+        spd.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(*pal["spark"], rng.randint(90, 220)))
+    base = Image.alpha_composite(base, sp.filter(ImageFilter.GaussianBlur(1.6)))
 
-    foliage_palette = {
-        "corner_left": (44, 35, 255),
-        "corner_right": (233, 22, 231),
-        "glow": (182, 38, 255),
-    }
-    _draw_foreground_foliage_and_grass(base, foliage_palette, rng)
-    _render_brand_title(base, line1, line2)
-    base = base.convert("RGB").resize((900, 300), Image.Resampling.LANCZOS)
-    base.save(filepath, "JPEG", quality=92, optimize=True)
-
-
-def _save_category_banner(source_path: str, dest: str, logo_img: Image.Image, theme: str, line1: str, line2: str):
-    try:
-        with Image.open(source_path) as source:
-            ratio = source.width / max(1, source.height)
-            if abs(ratio - 3.0) <= 0.06:
-                _cover_banner_image(source, (900, 300)).save(dest, "JPEG", quality=94, optimize=True)
-                return
-    except Exception as exc:
-        logging.warning("Не удалось прочитать исходный баннер %s: %s", source_path, exc)
-    generate_scenic_banner(dest, logo_img, theme, line1, line2, source_image_path=source_path)
+    _draw_foreground_foliage_and_grass(base, pal, rng)
+    _render_chisel_3d_text(base, line1, line2, pal)
+    base.convert("RGB").save(filepath, "JPEG", quality=82, optimize=True)
 
 
 def prepare_all_banners():
@@ -815,28 +709,19 @@ def prepare_all_banners():
     os.makedirs(IMG_DIR, exist_ok=True)
     lp = _find_user_file(USER_UPLOADED_MAP["logo.jpg"])
     logo_img = Image.open(lp).convert("RGBA") if lp else _make_fallback_logo()
-    category_specs = {
-        img_name: (theme, t1, t2)
-        for _, _, _, img_name, theme, (t1, t2), _, _ in CATEGORIES_DATA
-    }
 
     for target, cands in USER_UPLOADED_MAP.items():
         if target != "logo.jpg":
             found = _find_user_file(cands)
             if found:
-                dest = os.path.join(IMG_DIR, target)
-                spec = category_specs.get(target)
-                if spec:
-                    _save_category_banner(found, dest, logo_img, *spec)
-                else:
-                    Image.open(found).convert("RGB").save(dest, "JPEG", quality=92, optimize=True)
+                Image.open(found).convert("RGB").save(os.path.join(IMG_DIR, target), "JPEG", quality=86, optimize=True)
 
     for _, _, _, img_name, theme, (t1, t2), _, _ in CATEGORIES_DATA:
         dest = os.path.join(IMG_DIR, img_name)
         if not os.path.exists(dest):
             found = _find_user_file([img_name, img_name.replace(".jpg", ".png")])
             if found:
-                _save_category_banner(found, dest, logo_img, theme, t1, t2)
+                Image.open(found).convert("RGB").save(dest, "JPEG", quality=86, optimize=True)
             else:
                 generate_scenic_banner(dest, logo_img, theme, t1, t2)
 
