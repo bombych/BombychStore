@@ -67,8 +67,8 @@ os.makedirs(DATA_DIR, exist_ok=True)
 
 CURRENT_DB_NAME = "bombystore_v10.db"
 DB_PATH = os.path.join(DATA_DIR, CURRENT_DB_NAME)
-IMG_DIR = os.path.join(BASE_DIR, "assets_v21")
-CATALOG_SCHEMA_VERSION = "v21_bombych_fast"
+IMG_DIR = os.path.join(BASE_DIR, "assets_v22")
+CATALOG_SCHEMA_VERSION = "v22_clean_structured"
 
 FORTNITE_CAT_IDS = (1, 2, 3)
 USERS_PER_PAGE = 8
@@ -269,87 +269,63 @@ PRIVACY_SECTIONS = [
 ]
 
 
-# ================= ПАЛИТРЫ И ДЕТАЛИЗИРОВАННЫЙ ГЕНЕРАТОР БАННЕРОВ (2x SUPERSAMPLING 900x310) =================
+# ================= ПАЛИТРЫ И СТРУКТУРНЫЙ ГЕНЕРАТОР БАННЕРОВ (2x SUPERSAMPLING 900x310) =================
 THEME_PALETTES = {
     "purple_forest": {
-        "sky_top": (4, 6, 24), "sky_bot": (10, 12, 42),
-        "aura_main": (88, 36, 255), "aura_sec": (18, 115, 255),
-        "star_core": (248, 228, 255), "star_rim": (185, 70, 255),
-        "rim_left": (35, 165, 255), "rim_right": (195, 45, 255),
-        "text_top": (215, 95, 255), "text_mid": (148, 48, 255), "text_bot": (88, 22, 235),
-        "bevel_hi": (245, 195, 255), "stroke": (26, 6, 68),
-        "prop_a": (155, 65, 255), "prop_b": (55, 195, 255),
-        "tint": "purple",
+        "bg_top": (6, 7, 20), "bg_bot": (13, 10, 34),
+        "glow_main": (132, 48, 255), "glow_sec": (28, 155, 255),
+        "text_top": (245, 225, 255), "text_mid": (192, 102, 255), "text_bot": (118, 36, 235),
+        "extrude": (34, 10, 78), "stroke": (16, 4, 42), "rim": (255, 245, 255),
+        "accent": (175, 95, 255), "tint": "purple",
     },
     "violet_neon": {
-        "sky_top": (6, 4, 26), "sky_bot": (16, 8, 46),
-        "aura_main": (165, 38, 255), "aura_sec": (55, 95, 255),
-        "star_core": (252, 225, 255), "star_rim": (225, 65, 245),
-        "rim_left": (225, 55, 225), "rim_right": (75, 135, 255),
-        "text_top": (238, 98, 255), "text_mid": (175, 52, 250), "text_bot": (102, 24, 225),
-        "bevel_hi": (255, 205, 255), "stroke": (34, 8, 74),
-        "prop_a": (215, 65, 255), "prop_b": (95, 135, 255),
-        "tint": "purple",
+        "bg_top": (8, 5, 22), "bg_bot": (18, 9, 38),
+        "glow_main": (175, 45, 255), "glow_sec": (75, 115, 255),
+        "text_top": (252, 228, 255), "text_mid": (215, 98, 255), "text_bot": (132, 34, 235),
+        "extrude": (42, 10, 84), "stroke": (20, 4, 46), "rim": (255, 242, 255),
+        "accent": (215, 105, 255), "tint": "purple",
     },
     "gta6_sunset": {
-        "sky_top": (14, 5, 26), "sky_bot": (28, 10, 42),
-        "aura_main": (255, 48, 165), "aura_sec": (255, 145, 38),
-        "star_core": (255, 236, 210), "star_rim": (255, 78, 175),
-        "rim_left": (255, 150, 45), "rim_right": (215, 48, 235),
-        "text_top": (255, 222, 118), "text_mid": (255, 115, 155), "text_bot": (215, 38, 148),
-        "bevel_hi": (255, 245, 205), "stroke": (48, 8, 52),
-        "prop_a": (255, 165, 55), "prop_b": (255, 62, 175),
-        "tint": "sunset",
+        "bg_top": (12, 6, 22), "bg_bot": (26, 10, 34),
+        "glow_main": (245, 58, 158), "glow_sec": (255, 152, 48),
+        "text_top": (255, 244, 210), "text_mid": (255, 152, 128), "text_bot": (222, 48, 142),
+        "extrude": (62, 12, 52), "stroke": (28, 5, 26), "rim": (255, 250, 230),
+        "accent": (255, 145, 115), "tint": "sunset",
     },
     "blue_royal": {
-        "sky_top": (3, 8, 26), "sky_bot": (8, 18, 50),
-        "aura_main": (35, 125, 255), "aura_sec": (118, 52, 255),
-        "star_core": (232, 244, 255), "star_rim": (65, 155, 255),
-        "rim_left": (0, 215, 255), "rim_right": (135, 68, 255),
-        "text_top": (165, 232, 255), "text_mid": (72, 155, 255), "text_bot": (32, 88, 235),
-        "bevel_hi": (225, 250, 255), "stroke": (10, 24, 72),
-        "prop_a": (55, 165, 255), "prop_b": (155, 85, 255),
-        "tint": "cyan",
+        "bg_top": (4, 9, 24), "bg_bot": (8, 18, 42),
+        "glow_main": (42, 132, 255), "glow_sec": (0, 210, 255),
+        "text_top": (235, 248, 255), "text_mid": (118, 192, 255), "text_bot": (36, 105, 238),
+        "extrude": (12, 34, 86), "stroke": (6, 16, 46), "rim": (245, 252, 255),
+        "accent": (95, 185, 255), "tint": "cyan",
     },
     "cyan_night": {
-        "sky_top": (3, 12, 24), "sky_bot": (6, 24, 44),
-        "aura_main": (12, 185, 245), "aura_sec": (88, 72, 255),
-        "star_core": (225, 252, 255), "star_rim": (25, 205, 245),
-        "rim_left": (0, 242, 215), "rim_right": (95, 98, 255),
-        "text_top": (140, 248, 255), "text_mid": (38, 188, 245), "text_bot": (16, 112, 215),
-        "bevel_hi": (220, 255, 255), "stroke": (8, 34, 64),
-        "prop_a": (25, 218, 245), "prop_b": (115, 105, 255),
-        "tint": "cyan",
+        "bg_top": (4, 12, 22), "bg_bot": (7, 22, 38),
+        "glow_main": (16, 188, 242), "glow_sec": (82, 98, 255),
+        "text_top": (232, 254, 255), "text_mid": (98, 222, 252), "text_bot": (18, 132, 218),
+        "extrude": (8, 44, 78), "stroke": (4, 20, 40), "rim": (242, 255, 255),
+        "accent": (80, 228, 250), "tint": "cyan",
     },
     "red_forest": {
-        "sky_top": (16, 3, 10), "sky_bot": (32, 6, 18),
-        "aura_main": (238, 22, 65), "aura_sec": (255, 98, 24),
-        "star_core": (255, 218, 225), "star_rim": (245, 38, 82),
-        "rim_left": (255, 105, 32), "rim_right": (215, 20, 98),
-        "text_top": (255, 95, 125), "text_mid": (232, 28, 68), "text_bot": (152, 10, 42),
-        "bevel_hi": (255, 205, 210), "stroke": (52, 5, 16),
-        "prop_a": (255, 52, 85), "prop_b": (255, 138, 42),
-        "tint": "red",
+        "bg_top": (15, 4, 9), "bg_bot": (28, 7, 15),
+        "glow_main": (232, 32, 68), "glow_sec": (255, 108, 36),
+        "text_top": (255, 232, 236), "text_mid": (255, 102, 122), "text_bot": (188, 20, 54),
+        "extrude": (64, 8, 22), "stroke": (30, 4, 10), "rim": (255, 242, 244),
+        "accent": (255, 88, 108), "tint": "red",
     },
     "gold_forest": {
-        "sky_top": (15, 9, 4), "sky_bot": (30, 18, 8),
-        "aura_main": (245, 155, 22), "aura_sec": (225, 68, 25),
-        "star_core": (255, 245, 210), "star_rim": (255, 175, 35),
-        "rim_left": (255, 212, 58), "rim_right": (230, 82, 28),
-        "text_top": (255, 232, 108), "text_mid": (245, 162, 28), "text_bot": (188, 88, 12),
-        "bevel_hi": (255, 250, 205), "stroke": (54, 26, 4),
-        "prop_a": (255, 195, 45), "prop_b": (245, 98, 32),
-        "tint": "gold",
+        "bg_top": (14, 10, 5), "bg_bot": (26, 17, 8),
+        "glow_main": (242, 162, 28), "glow_sec": (228, 84, 28),
+        "text_top": (255, 250, 222), "text_mid": (255, 198, 78), "text_bot": (205, 108, 16),
+        "extrude": (64, 32, 6), "stroke": (30, 14, 3), "rim": (255, 252, 235),
+        "accent": (255, 202, 82), "tint": "gold",
     },
     "emerald_forest": {
-        "sky_top": (3, 15, 12), "sky_bot": (6, 28, 24),
-        "aura_main": (18, 215, 125), "aura_sec": (16, 185, 225),
-        "star_core": (225, 255, 238), "star_rim": (28, 228, 138),
-        "rim_left": (22, 242, 195), "rim_right": (85, 225, 68),
-        "text_top": (125, 255, 182), "text_mid": (28, 208, 122), "text_bot": (12, 135, 74),
-        "bevel_hi": (215, 255, 232), "stroke": (6, 44, 26),
-        "prop_a": (32, 232, 142), "prop_b": (35, 205, 235),
-        "tint": "emerald",
+        "bg_top": (4, 14, 12), "bg_bot": (7, 26, 21),
+        "glow_main": (22, 212, 128), "glow_sec": (18, 188, 222),
+        "text_top": (232, 255, 244), "text_mid": (98, 238, 172), "text_bot": (14, 152, 88),
+        "extrude": (8, 52, 32), "stroke": (4, 24, 15), "rim": (242, 255, 248),
+        "accent": (78, 235, 162), "tint": "emerald",
     },
 }
 
@@ -655,7 +631,7 @@ def _make_fallback_logo() -> Image.Image:
     return im
 
 
-def _build_glossy_sphere(logo_img: Image.Image, diameter: int, angle: float, pal: dict, opacity: float = 0.90) -> Image.Image:
+def _build_subtle_logo_orb(logo_img: Image.Image, diameter: int, angle: float, pal: dict, opacity: float) -> Image.Image:
     src = logo_img.convert("RGBA").resize((diameter, diameter), Image.Resampling.LANCZOS)
     r, g, b, a = src.split()
     tint = pal["tint"]
@@ -671,26 +647,20 @@ def _build_glossy_sphere(logo_img: Image.Image, diameter: int, angle: float, pal
         src = Image.merge("RGBA", (b, g.point(lambda p: int(p * 0.65)), r.point(lambda p: int(p * 0.85)), a))
 
     src = src.rotate(angle, resample=Image.Resampling.BICUBIC, expand=False)
-    mask = Image.new("L", (diameter, diameter), 0)
-    ImageDraw.Draw(mask).ellipse([3, 3, diameter - 3, diameter - 3], fill=int(255 * opacity))
-
     rad_g = Image.radial_gradient("L").resize((diameter, diameter), Image.Resampling.BILINEAR)
-    dark_edge = Image.new("RGBA", (diameter, diameter), (4, 2, 16, 0))
-    dark_edge.putalpha(rad_g.point(lambda p: int(max(0.0, (p / 255.0 - 0.52) / 0.48) ** 1.6 * 215)))
+    shade = Image.new("RGBA", (diameter, diameter), (4, 3, 14, 0))
+    shade.putalpha(rad_g.point(lambda p: int(max(0.0, (p / 255.0 - 0.35) / 0.65) ** 1.5 * 225)))
+    comp = Image.alpha_composite(src, shade)
 
-    rim_layer = Image.new("RGBA", (diameter, diameter), (0, 0, 0, 0))
-    rd = ImageDraw.Draw(rim_layer)
-    rd.ellipse([5, 5, diameter - 5, diameter - 5], outline=(*pal["star_rim"], 210), width=max(3, diameter // 42))
-    rd.arc([12, 12, diameter - 12, diameter - 12], start=205, end=335, fill=(255, 240, 255, 145), width=max(2, diameter // 55))
-
+    mask = Image.new("L", (diameter, diameter), 0)
+    ImageDraw.Draw(mask).ellipse([4, 4, diameter - 4, diameter - 4], fill=int(255 * opacity))
     out = Image.new("RGBA", (diameter, diameter), (0, 0, 0, 0))
-    composed = Image.alpha_composite(Image.alpha_composite(src, dark_edge), rim_layer)
-    out.paste(composed, (0, 0), mask)
+    out.paste(comp, (0, 0), mask)
     return out
 
 
 def _add_radial_glow(canvas: Image.Image, cx: int, cy: int, rx: int, ry: int, color: tuple, opacity: float):
-    grad = Image.radial_gradient("L").point(lambda p: int(max(0.0, 1.0 - p / 255.0) ** 1.65 * 255 * opacity))
+    grad = Image.radial_gradient("L").point(lambda p: int(max(0.0, 1.0 - p / 255.0) ** 1.85 * 255 * opacity))
     grad = grad.resize((rx * 2, ry * 2), Image.Resampling.BILINEAR)
     glow = Image.new("RGBA", (rx * 2, ry * 2), (*color, 0))
     glow.putalpha(grad)
@@ -700,254 +670,152 @@ def _add_radial_glow(canvas: Image.Image, cx: int, cy: int, rx: int, ry: int, co
 
 
 def _build_theme_backdrop(logo_img: Image.Image, theme: str) -> Image.Image:
-    """Кэшируемая база (ночное небо + мягкая звезда + 6 глянцевых сфер Bombych Store) для мгновенной генерации."""
+    """Кэшируемый чистый структурный фон (мягкий свет + тонкая сетка + виньетка + диагональные лучи)."""
     W, H = 1800, 620
     pal = THEME_PALETTES.get(theme, THEME_PALETTES["purple_forest"])
 
     sky_strip = Image.new("RGBA", (1, H), (0, 0, 0, 255))
     sd = ImageDraw.Draw(sky_strip)
     for y in range(H):
-        t = math.sin((y / H) * math.pi)
-        c = tuple(int(pal["sky_top"][i] + (pal["sky_bot"][i] - pal["sky_top"][i]) * t) for i in range(3))
+        t = y / max(1, H - 1)
+        c = tuple(int(pal["bg_top"][i] + (pal["bg_bot"][i] - pal["bg_top"][i]) * t) for i in range(3))
         sd.point((0, y), fill=(*c, 255))
     base = sky_strip.resize((W, H), Image.Resampling.BILINEAR)
 
-    _add_radial_glow(base, int(W * 0.52), int(H * 0.62), int(W * 0.42), int(H * 0.56), pal["aura_sec"], 0.68)
-    _add_radial_glow(base, int(W * 0.48), int(H * 0.52), int(W * 0.36), int(H * 0.48), pal["aura_main"], 0.72)
-    _add_radial_glow(base, int(W * 0.14), int(H * 0.72), int(W * 0.25), int(H * 0.42), pal["rim_left"], 0.35)
-    _add_radial_glow(base, int(W * 0.86), int(H * 0.70), int(W * 0.25), int(H * 0.42), pal["rim_right"], 0.35)
+    _add_radial_glow(base, W // 2, int(H * 0.52), int(W * 0.42), int(H * 0.62), pal["glow_main"], 0.48)
+    _add_radial_glow(base, int(W * 0.14), int(H * 0.24), int(W * 0.28), int(H * 0.52), pal["glow_sec"], 0.26)
+    _add_radial_glow(base, int(W * 0.86), int(H * 0.78), int(W * 0.28), int(H * 0.52), pal["glow_main"], 0.30)
 
-    star_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    std = ImageDraw.Draw(star_layer)
-    cx, cy = int(W * 0.51), int(H * 0.66)
-    pts_outer, pts_core = [], []
-    for i in range(10):
-        ang = math.radians(-96 + i * 36)
-        rx = 520 if i % 2 == 0 else 235
-        ry = 295 if i % 2 == 0 else 145
-        pts_outer.append((cx + int(math.cos(ang) * rx), cy + int(math.sin(ang) * ry)))
-        pts_core.append((cx + int(math.cos(ang) * rx * 0.82), cy + int(math.sin(ang) * ry * 0.82)))
-    std.polygon(pts_outer, fill=(*pal["star_rim"], 175))
-    std.polygon(pts_core, fill=(*pal["star_core"], 238))
-    base.alpha_composite(star_layer.filter(ImageFilter.GaussianBlur(34)))
-
-    spheres_spec = [
-        (-45, -55, 380, 26, 7.0, 0.82),
-        (W - 315, -45, 330, -24, 6.0, 0.80),
-        (310, 425, 250, -18, 6.5, 0.72),
-        (960, 465, 265, 18, 6.0, 0.74),
-        (1395, 360, 395, -30, 5.2, 0.84),
-        (635, -35, 445, -21, 2.8, 0.92),
-    ]
-    for sx, sy, diam, ang, blur_r, op in spheres_spec:
-        orb = _build_glossy_sphere(logo_img, diam, ang, pal, opacity=op).filter(ImageFilter.GaussianBlur(blur_r))
+    for sx, sy, diam, ang, br, op in [
+        (85, -55, 300, -18, 8.0, 0.24),
+        (W - 385, H - 255, 310, -26, 8.0, 0.24),
+    ]:
+        orb = _build_subtle_logo_orb(logo_img, diam, ang, pal, opacity=op).filter(ImageFilter.GaussianBlur(br))
         layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         layer.paste(orb, (sx, sy), orb)
         base.alpha_composite(layer)
 
+    vig = Image.radial_gradient("L").resize((W, H), Image.Resampling.BILINEAR)
+    dv = Image.new("RGBA", (W, H), (2, 3, 9, 0))
+    dv.putalpha(vig.point(lambda p: int(((p / 255.0) ** 2.0) * 140)))
+    base.alpha_composite(dv)
+
+    # Тонкая архитектурная микро-сетка и мягкие световые полосы
+    grid = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(grid)
+    step = 62
+    for x in range(step // 2, W, step):
+        gd.line([(x, 0), (x, H)], fill=(*pal["accent"], 18), width=1)
+    for y in range(step // 2, H, step):
+        gd.line([(0, y), (W, y)], fill=(*pal["accent"], 18), width=1)
+    cx, cy = W // 2, H // 2
+    for x in range(step // 2, W, step * 3):
+        for y in range(step // 2, H, step * 2):
+            if abs(x - cx) < 520 and abs(y - cy) < 195:
+                continue
+            gd.line([(x - 5, y), (x + 5, y)], fill=(*pal["accent"], 46), width=2)
+            gd.line([(x, y - 5), (x, y + 5)], fill=(*pal["accent"], 46), width=2)
+    base.alpha_composite(grid)
+
+    beams = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(beams)
+    bd.polygon([(180, 0), (520, 0), (880, H), (540, H)], fill=(*pal["glow_sec"], 18))
+    bd.polygon([(W - 520, 0), (W - 180, 0), (W - 540, H), (W - 880, H)], fill=(*pal["glow_main"], 20))
+    base.alpha_composite(beams.filter(ImageFilter.GaussianBlur(36)))
+
     return base
 
 
-def _draw_forest_sides_and_top(canvas: Image.Image, pal: dict, rng: random.Random):
+def _draw_structured_frame_and_text(canvas: Image.Image, line1: str, line2: str, pal: dict, rng: random.Random):
     w, h = canvas.size
-    rim_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    mid_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    fg_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    rdraw, mdraw, fdraw = ImageDraw.Draw(rim_layer), ImageDraw.Draw(mid_layer), ImageDraw.Draw(fg_layer)
+    cx, cy = w // 2, h // 2
 
-    c_deep, c_mid = (2, 4, 12, 252), (6, 10, 26, 235)
-    rim_l, rim_r, rim_c = (*pal["rim_left"], 90), (*pal["rim_right"], 90), (*pal["aura_main"], 85)
-
-    for side in (-1, 1):
-        rc = rim_l if side == -1 else rim_r
-        edge_pts = [(0 if side == -1 else w, -10)]
-        steps_y = 26
-        for s in range(steps_y + 1):
-            ty = s / steps_y
-            py = int(ty * (h + 20)) - 10
-            arch = int(115 + 95 * ((abs(ty - 0.52) / 0.52) ** 1.4)) + rng.randint(-22, 24)
-            px = arch if side == -1 else (w - arch)
-            edge_pts.append((px, py))
-        edge_pts.append((0 if side == -1 else w, h + 10))
-        rdraw.polygon([(x - side * 8, y) for x, y in edge_pts], fill=rc)
-        mdraw.polygon(edge_pts, fill=c_mid)
-        fdraw.polygon([(int(x * 0.82) if side == -1 else int(w - (w - x) * 0.82), y) for x, y in edge_pts], fill=c_deep)
-
-        for b_i in range(22):
-            by = int((b_i + 0.5) * h / 22) + rng.randint(-14, 14)
-            ty = max(0.0, min(1.0, by / h))
-            bx = 65 if side == -1 else w - 65
-            b_len = int(95 + 85 * ((abs(ty - 0.52) / 0.52) ** 1.3)) + rng.randint(-15, 25)
-            ang = math.radians(rng.uniform(-28, 28) if side == -1 else rng.uniform(152, 208))
-            ex, ey = bx + int(math.cos(ang) * b_len), by + int(math.sin(ang) * b_len)
-            mdraw.line([(bx, by), (ex, ey)], fill=c_deep, width=5)
-            n_steps = 16
-            for ns in range(n_steps):
-                nt = ns / n_steps
-                px, py = int(bx + (ex - bx) * nt), int(by + (ey - by) * nt)
-                for nd in (-1, 1):
-                    na = ang + nd * math.radians(rng.uniform(28, 56))
-                    nl = rng.randint(24, 52) * (1.0 - 0.45 * nt)
-                    nx, ny = px + int(math.cos(na) * nl), py + int(math.sin(na) * nl)
-                    if ns > n_steps * 0.55:
-                        rdraw.line([(px - side * 2, py), (nx - side * 2, ny)], fill=rc, width=3)
-                    fdraw.line([(px, py), (nx, ny)], fill=c_deep if ns % 2 == 0 else c_mid, width=3)
-
-    for b_idx in range(9):
-        bx = int(w * (0.20 + b_idx * 0.075) + rng.randint(-32, 32))
-        dist_mid = abs(bx - w / 2) / (w / 2)
-        b_len = rng.randint(135, 235) if dist_mid > 0.22 else rng.randint(115, 180)
-        b_ang = math.radians(rng.uniform(70, 110))
-        ex, ey = bx + int(math.cos(b_ang) * b_len), -16 + int(math.sin(b_ang) * b_len)
-        mdraw.line([(bx, -16), (ex, ey)], fill=c_deep, width=6)
-        steps = 26
-        for s in range(steps):
-            t = s / steps
-            px, py = int(bx + (ex - bx) * t), int(-16 + (ey + 16) * t)
-            for s_dir in (-1, 1):
-                na = b_ang + s_dir * math.radians(rng.uniform(25, 52))
-                nl = rng.randint(32, 68) * (1.0 - 0.42 * t)
-                nx, ny = px + int(math.cos(na) * nl), py + int(math.sin(na) * nl)
-                if s > steps * 0.55:
-                    rdraw.line([(px, py + 2), (nx, ny + 2)], fill=rim_c, width=3)
-                fdraw.line([(px, py), (nx, ny)], fill=c_deep if s % 2 == 0 else c_mid, width=3)
-
-    canvas.alpha_composite(rim_layer.filter(ImageFilter.GaussianBlur(5.5)))
-    canvas.alpha_composite(mid_layer.filter(ImageFilter.GaussianBlur(2.4)))
-    canvas.alpha_composite(fg_layer.filter(ImageFilter.GaussianBlur(1.0)))
-
-
-def _draw_3d_corner_props(canvas: Image.Image, prop_kind: str, pal: dict):
-    w, h = canvas.size
-    props = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(props)
-    ca, cb, hi = pal["prop_a"], pal["prop_b"], pal["bevel_hi"]
-
-    for sx, sy, ex, ey, col in [
-        (355, 150, 515, 198, cb), (335, 275, 485, 275, ca), (375, 412, 505, 355, cb),
-        (w - 355, 155, w - 505, 202, cb), (w - 340, 278, w - 485, 278, ca), (w - 370, 408, w - 505, 358, ca),
-    ]:
-        mx, my = (sx + ex) // 2, (sy + ey) // 2
-        d.polygon([(sx, sy), (mx, my - 7), (ex, ey), (mx, my + 7)], fill=(*col, 165))
-
-    if prop_kind == "coins":
-        for stack_x, count, base_y in [(135, 5, h - 14), (275, 4, h - 6)]:
-            for i in range(count):
-                cy = base_y - i * 28
-                d.ellipse([stack_x - 90, cy - 35, stack_x + 90, cy + 35], fill=(22, 32, 68, 245), outline=(*cb, 230), width=5)
-                d.ellipse([stack_x - 90, cy - 43, stack_x + 90, cy + 25], fill=(175, 212, 248, 238), outline=(255, 255, 255, 225), width=4)
-                d.ellipse([stack_x - 60, cy - 31, stack_x + 60, cy + 13], fill=(*cb, 215))
-        d.ellipse([95, h - 160, 260, h + 15], fill=(*cb, 240), outline=(245, 252, 255, 240), width=6)
-        d.ellipse([125, h - 130, 230, h - 15], fill=(28, 52, 110, 240), outline=(*hi, 210), width=4)
-
-    elif prop_kind == "gifts":
-        for gx, rot_s, box_c, rib_c in [(155, -14, (228, 232, 255), ca), (w - 155, 14, ca, (255, 145, 45))]:
-            box = Image.new("RGBA", (300, 300), (0, 0, 0, 0))
-            bd = ImageDraw.Draw(box)
-            bd.rounded_rectangle([50, 110, 250, 275], radius=18, fill=(*box_c, 242), outline=(255, 255, 255, 215), width=5)
-            bd.rounded_rectangle([38, 78, 262, 122], radius=12, fill=(*box_c, 252), outline=(255, 255, 255, 230), width=5)
-            bd.rectangle([132, 78, 168, 275], fill=(*rib_c, 252))
-            bd.ellipse([92, 34, 152, 84], outline=(*rib_c, 255), width=9)
-            bd.ellipse([148, 34, 208, 84], outline=(*rib_c, 255), width=9)
-            rb = box.rotate(rot_s, resample=Image.Resampling.BICUBIC, expand=True)
-            props.paste(rb, (gx - rb.width // 2, h - rb.height + 58), rb)
-
-    elif prop_kind == "gems":
-        for gx, gy, sz, rot_s, col in [(150, h - 68, 112, -18, cb), (280, h - 30, 76, 15, ca), (w - 150, h - 65, 114, 20, ca)]:
-            gem = Image.new("RGBA", (280, 280), (0, 0, 0, 0))
-            gd = ImageDraw.Draw(gem)
-            cx_g, cy_g = 140, 140
-            pts = [(cx_g, cy_g - sz), (cx_g + int(sz * 0.85), cy_g - int(sz * 0.2)), (cx_g + int(sz * 0.55), cy_g + sz), (cx_g - int(sz * 0.55), cy_g + sz), (cx_g - int(sz * 0.85), cy_g - int(sz * 0.2))]
-            gd.polygon(pts, fill=(*col, 238), outline=(255, 255, 255, 230), width=5)
-            gd.polygon([(cx_g, cy_g - int(sz * 0.55)), (cx_g + int(sz * 0.45), cy_g), (cx_g, cy_g + int(sz * 0.55)), (cx_g - int(sz * 0.45), cy_g)], fill=(*hi, 220))
-            rg = gem.rotate(rot_s, resample=Image.Resampling.BICUBIC, expand=True)
-            props.paste(rg, (gx - rg.width // 2, gy - rg.height // 2), rg)
-
-    elif prop_kind == "gamepad":
-        gp = Image.new("RGBA", (340, 280), (0, 0, 0, 0))
-        gd = ImageDraw.Draw(gp)
-        gd.rounded_rectangle([30, 30, 310, 250], radius=64, fill=(*ca, 238), outline=(*hi, 235), width=6)
-        gd.rounded_rectangle([72, 86, 268, 178], radius=40, fill=(255, 255, 255, 248))
-        gd.polygon([(75, 145), (58, 212), (112, 212), (128, 172)], fill=(255, 255, 255, 248))
-        gd.polygon([(265, 145), (282, 212), (228, 212), (212, 172)], fill=(255, 255, 255, 248))
-        gd.ellipse([112, 114, 142, 144], fill=(*ca, 255))
-        gd.ellipse([198, 114, 228, 144], fill=(*cb, 255))
-        rg = gp.rotate(-14, resample=Image.Resampling.BICUBIC, expand=True)
-        props.paste(rg, (w - 295, h - 225), rg)
-
-    elif prop_kind == "cards":
-        for gx, gy, rot_s, col in [(150, h - 52, 18, cb), (w - 155, h - 55, -18, ca)]:
-            crd = Image.new("RGBA", (320, 220), (0, 0, 0, 0))
-            cd = ImageDraw.Draw(crd)
-            cd.rounded_rectangle([20, 20, 300, 200], radius=28, fill=(*col, 238), outline=(255, 255, 255, 230), width=6)
-            cd.rectangle([20, 56, 300, 88], fill=(16, 12, 38, 235))
-            cd.rounded_rectangle([48, 118, 108, 162], radius=10, fill=(255, 230, 130, 245))
-            rc = crd.rotate(rot_s, resample=Image.Resampling.BICUBIC, expand=True)
-            props.paste(rc, (gx - rc.width // 2, gy - rc.height // 2), rc)
-
-    canvas.alpha_composite(props.filter(ImageFilter.GaussianBlur(2.3)))
-
-
-def _draw_foreground_grass(canvas: Image.Image, pal: dict, rng: random.Random):
-    w, h = canvas.size
-    rim_g = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    fg_g = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    rd, fd = ImageDraw.Draw(rim_g), ImageDraw.Draw(fg_g)
-    c_deep, c_mid = (2, 4, 12, 252), (7, 11, 28, 228)
-    rim_l, rim_r, rim_c = (*pal["rim_left"], 90), (*pal["rim_right"], 90), (*pal["aura_main"], 85)
-
-    for i in range(270):
-        gx = rng.randint(-20, w + 20)
-        edge_boost = (abs(gx - w / 2) / (w / 2)) ** 1.35
-        gh = rng.randint(36, int(86 + 115 * edge_boost))
-        lean = rng.randint(-58, 58)
-        bw = rng.randint(4, 8)
-        tip_x, tip_y = gx + lean, h - gh
-        mid_x, mid_y = gx + int(lean * 0.45), h - int(gh * 0.54)
-        rc = rim_l if gx < w * 0.36 else (rim_r if gx > w * 0.64 else rim_c)
-        blade = [(gx - bw, h + 8), (mid_x - bw // 2, mid_y), (tip_x, tip_y), (mid_x + bw // 2 + 1, mid_y), (gx + bw, h + 8)]
-        if i % 3 == 0:
-            rd.polygon([(x, y - 3) for x, y in blade], fill=rc)
-            fd.polygon(blade, fill=c_mid)
-        else:
-            fd.polygon(blade, fill=c_deep)
-
-    canvas.alpha_composite(rim_g.filter(ImageFilter.GaussianBlur(4.5)))
-    canvas.alpha_composite(fg_g.filter(ImageFilter.GaussianBlur(0.9)))
-
-
-def _render_chisel_3d_text(canvas: Image.Image, line1: str, line2: str, pal: dict):
-    w, h = canvas.size
     tm = Image.new("L", (w, h), 0)
     md = ImageDraw.Draw(tm)
 
     if line2:
-        f1, b1 = _fit_font(md, line1, w - 210, 212 if len(line1) <= 9 else (176 if len(line1) <= 12 else 148))
-        f2, b2 = _fit_font(md, line2, w - 210, 178 if len(line2) <= 10 else (150 if len(line2) <= 14 else 124))
+        f1, b1 = _fit_font(md, line1, w - 280, 196 if len(line1) <= 9 else (164 if len(line1) <= 12 else 136))
+        f2, b2 = _fit_font(md, line2, w - 280, 158 if len(line2) <= 10 else (136 if len(line2) <= 14 else 114))
         w1, h1 = b1[2] - b1[0], b1[3] - b1[1]
         w2, h2 = b2[2] - b2[0], b2[3] - b2[1]
-        gap = 28
+        gap = 24
         y1 = (h - (h1 + h2 + gap)) // 2 - b1[1] - 6
         md.text(((w - w1) // 2 - b1[0], y1), line1, font=f1, fill=255)
         md.text(((w - w2) // 2 - b2[0], y1 + b1[1] + h1 + gap - b2[1]), line2, font=f2, fill=255)
-        y_top_grad, y_bot_grad = max(0, y1), min(h - 1, y1 + h1 + h2 + gap + 40)
+        y_top_g, y_bot_g = max(0, y1), min(h - 1, y1 + h1 + h2 + gap + 36)
+        text_half_w = max(w1, w2) // 2
     else:
-        f1, b1 = _fit_font(md, line1, w - 190, 292 if len(line1) <= 7 else (238 if len(line1) <= 10 else 188))
+        f1, b1 = _fit_font(md, line1, w - 260, 256 if len(line1) <= 7 else (212 if len(line1) <= 10 else 172))
         w1, h1 = b1[2] - b1[0], b1[3] - b1[1]
-        y1 = (h - h1) // 2 - b1[1] - 4
+        y1 = (h - h1) // 2 - b1[1] - 6
         md.text(((w - w1) // 2 - b1[0], y1), line1, font=f1, fill=255)
-        y_top_grad, y_bot_grad = max(0, y1), min(h - 1, y1 + h1 + 40)
+        y_top_g, y_bot_g = max(0, y1), min(h - 1, y1 + h1 + 36)
+        text_half_w = w1 // 2
 
-    glow = Image.new("RGBA", (w, h), (*pal["aura_main"], 0))
-    glow.putalpha(tm.filter(ImageFilter.GaussianBlur(22)).point(lambda p: min(255, int(p * 0.72))))
-    canvas.alpha_composite(glow)
+    # 1. Чистая геометрическая рамка, дуги и адаптирующиеся боковые направляющие
+    arch = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ad = ImageDraw.Draw(arch)
 
-    sh = Image.new("RGBA", (w, h), (3, 2, 12, 0))
-    sh.putalpha(tm.filter(ImageFilter.GaussianBlur(11)).point(lambda p: min(255, int(p * 0.90))))
-    canvas.alpha_composite(sh, dest=(0, 12))
+    for r, w_arc, al, col in [
+        (350, 3, 44, pal["accent"]),
+        (465, 2, 30, pal["glow_sec"]),
+        (595, 2, 18, pal["glow_main"]),
+    ]:
+        ad.arc([cx - r, cy - r, cx + r, cy + r], start=-36, end=36, fill=(*col, al), width=w_arc)
+        ad.arc([cx - r, cy - r, cx + r, cy + r], start=144, end=216, fill=(*col, al), width=w_arc)
+
+    m_x, m_y, ch = 34, 28, 24
+    frame_pts = [
+        (m_x + ch, m_y), (w - m_x - ch, m_y), (w - m_x, m_y + ch),
+        (w - m_x, h - m_y - ch), (w - m_x - ch, h - m_y), (m_x + ch, h - m_y),
+        (m_x, h - m_y - ch), (m_x, m_y + ch), (m_x + ch, m_y),
+    ]
+    ad.line(frame_pts, fill=(*pal["accent"], 42), width=2)
+
+    arm = 86
+    for x0, y0, dx, dy in [(m_x, m_y, 1, 1), (w - m_x, m_y, -1, 1), (m_x, h - m_y, 1, -1), (w - m_x, h - m_y, -1, -1)]:
+        ad.line([(x0 + dx * arm, y0), (x0 + dx * ch, y0), (x0, y0 + dy * ch), (x0, y0 + dy * arm)], fill=(*pal["accent"], 145), width=4)
+
+    for bar_w, al in [(260, 40), (120, 110), (48, 195)]:
+        ad.line([(cx - bar_w, m_y), (cx + bar_w, m_y)], fill=(*pal["rim"], al), width=3)
+        ad.line([(cx - bar_w, h - m_y), (cx + bar_w, h - m_y)], fill=(*pal["accent"], int(al * 0.8)), width=3)
+
+    inner_off = max(585, text_half_w + 56)
+    if inner_off < 755:
+        for side in (-1, 1):
+            lx0, lx1 = cx + side * inner_off, cx + side * 790
+            ad.line([(lx0, cy), (lx1, cy)], fill=(*pal["accent"], 78), width=2)
+            ad.polygon([(lx0, cy - 6), (lx0 + 6, cy), (lx0, cy + 6), (lx0 - 6, cy)], fill=(*pal["accent"], 160))
+
+    for _ in range(40):
+        px, py = rng.randint(65, w - 65), rng.randint(52, h - 52)
+        if abs(px - cx) < max(520, text_half_w + 35) and abs(py - cy) < 205:
+            continue
+        pr = rng.choice([2, 2, 3, 4])
+        col = pal["rim"] if rng.random() < 0.6 else pal["accent"]
+        ad.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(*col, rng.randint(55, 165)))
+
+    canvas.alpha_composite(arch)
+
+    # 2. Чёткий архитектурный 3D-текст с точным внутренним бликом (без пластиковых разводов!)
+    aura = Image.new("RGBA", (w, h), (*pal["glow_main"], 0))
+    aura.putalpha(tm.filter(ImageFilter.GaussianBlur(28)).point(lambda p: min(255, int(p * 0.58))))
+    canvas.alpha_composite(aura)
+
+    sh = Image.new("RGBA", (w, h), (2, 2, 8, 0))
+    sh.putalpha(tm.filter(ImageFilter.GaussianBlur(14)).point(lambda p: min(255, int(p * 0.90))))
+    canvas.alpha_composite(sh, dest=(0, 16))
+
+    ext_steps = 10
+    for d_step in range(ext_steps, 0, -1):
+        t = d_step / ext_steps
+        ec = tuple(int(pal["extrude"][i] * (1.15 - 0.45 * t)) for i in range(3))
+        el = Image.new("RGBA", (w, h), (*ec, 255))
+        el.putalpha(tm)
+        canvas.alpha_composite(el, dest=(d_step // 3, d_step))
 
     st_mask = Image.new("L", (w, h), 0)
-    for ox, oy in [(-5, 0), (5, 0), (0, -5), (0, 5), (-4, -4), (4, -4), (-4, 4), (4, 4)]:
+    for ox, oy in [(-4, 0), (4, 0), (0, -4), (0, 4), (-3, -3), (3, -3), (-3, 3), (3, 3)]:
         tmp = Image.new("L", (w, h), 0)
         tmp.paste(tm, (ox, oy))
         st_mask = ImageChops.lighter(st_mask, tmp)
@@ -955,73 +823,53 @@ def _render_chisel_3d_text(canvas: Image.Image, line1: str, line2: str, pal: dic
     st_layer.putalpha(st_mask)
     canvas.alpha_composite(st_layer)
 
-    tb_crop = (70, max(0, y_top_grad - 24), w - 70, min(h, y_bot_grad + 24))
+    tb_crop = (60, max(0, y_top_g - 16), w - 60, min(h, y_bot_g + 16))
     tm_sub = tm.crop(tb_crop)
     sw, sh_c = tm_sub.size
-    hm, cur = Image.new("L", (sw, sh_c), 0), tm_sub
-    steps_bevel = 13
-    step_val = 255 // steps_bevel
-    for _ in range(steps_bevel):
-        hm = ImageChops.add(hm, cur.point(lambda p, sv=step_val: sv if p > 120 else 0))
-        cur = cur.filter(ImageFilter.MinFilter(3))
-    hm = hm.filter(ImageFilter.GaussianBlur(1.5))
-
-    h_ul, h_dr = Image.new("L", (sw, sh_c), 0), Image.new("L", (sw, sh_c), 0)
-    h_ul.paste(hm, (-5, -5))
-    h_dr.paste(hm, (5, 5))
-    light_sub = ImageChops.subtract(h_dr, hm).point(lambda p: min(255, int(p * 3.6)))
-    dark_sub = ImageChops.subtract(h_ul, hm).point(lambda p: min(255, int(p * 3.8)))
 
     grad_strip = Image.new("RGBA", (1, sh_c), (0, 0, 0, 255))
     gd = ImageDraw.Draw(grad_strip)
     for y in range(sh_c):
         t = y / max(1, sh_c - 1)
-        if t < 0.48:
-            k = t / 0.48
+        if t < 0.50:
+            k = t / 0.50
             c = tuple(int(pal["text_top"][i] + (pal["text_mid"][i] - pal["text_top"][i]) * k) for i in range(3))
         else:
-            k = (t - 0.48) / 0.52
+            k = (t - 0.50) / 0.50
             c = tuple(int(pal["text_mid"][i] + (pal["text_bot"][i] - pal["text_mid"][i]) * k) for i in range(3))
-        sheen = math.exp(-(((t - 0.44) / 0.07) ** 2)) * 42
-        c = tuple(min(255, int(v + sheen)) for v in c)
         gd.point((0, y), fill=(*c, 255))
     face_sub = grad_strip.resize((sw, sh_c), Image.Resampling.BILINEAR)
     face_sub.putalpha(tm_sub)
 
-    hi_sub = Image.new("RGBA", (sw, sh_c), (*pal["bevel_hi"], 0))
-    hi_sub.putalpha(ImageChops.multiply(light_sub, tm_sub).point(lambda p: int(p * 0.90)))
-    dk_sub = Image.new("RGBA", (sw, sh_c), (*pal["stroke"], 0))
-    dk_sub.putalpha(ImageChops.multiply(dark_sub, tm_sub).point(lambda p: int(p * 0.88)))
+    sh_dr = Image.new("L", (sw, sh_c), 0)
+    sh_dr.paste(tm_sub, (3, 3))
+    hi_edge = ImageChops.subtract(tm_sub, sh_dr).filter(ImageFilter.GaussianBlur(0.6))
+    hi_layer = Image.new("RGBA", (sw, sh_c), (*pal["rim"], 0))
+    hi_layer.putalpha(hi_edge.point(lambda p: min(255, int(p * 1.15))))
 
-    comp_sub = Image.alpha_composite(Image.alpha_composite(face_sub, hi_sub), dk_sub)
-    text_full = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    text_full.paste(comp_sub, (tb_crop[0], tb_crop[1]), comp_sub)
-    canvas.alpha_composite(text_full)
+    sh_ul = Image.new("L", (sw, sh_c), 0)
+    sh_ul.paste(tm_sub, (-3, -3))
+    dk_edge = ImageChops.subtract(tm_sub, sh_ul).filter(ImageFilter.GaussianBlur(0.7))
+    dk_layer = Image.new("RGBA", (sw, sh_c), (*pal["extrude"], 0))
+    dk_layer.putalpha(dk_edge.point(lambda p: int(p * 0.65)))
+
+    comp = Image.alpha_composite(Image.alpha_composite(face_sub, dk_layer), hi_layer)
+    full_face = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    full_face.paste(comp, (tb_crop[0], tb_crop[1]), comp)
+    canvas.alpha_composite(full_face)
 
 
 def generate_scenic_banner(filepath: str, backdrop_cache: dict, logo_img: Image.Image, theme: str, prop_kind: str, line1: str, line2: str):
-    W, H = 1800, 620
     pal = THEME_PALETTES.get(theme, THEME_PALETTES["purple_forest"])
     if theme not in backdrop_cache:
         backdrop_cache[theme] = _build_theme_backdrop(logo_img, theme)
     base = backdrop_cache[theme].copy()
 
     rng = random.Random(sum(ord(c) * (idx + 1) for idx, c in enumerate(f"{theme}_{line1}_{line2}")))
-
-    sp = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    spd = ImageDraw.Draw(sp)
-    for _ in range(46):
-        px, py, pr = rng.randint(60, W - 60), rng.randint(35, H - 35), rng.randint(3, 9)
-        spd.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(*pal["bevel_hi"], rng.randint(85, 215)))
-    base.alpha_composite(sp.filter(ImageFilter.GaussianBlur(2.4)))
-
-    _draw_forest_sides_and_top(base, pal, rng)
-    _draw_3d_corner_props(base, prop_kind, pal)
-    _draw_foreground_grass(base, pal, rng)
-    _render_chisel_3d_text(base, line1, line2, pal)
+    _draw_structured_frame_and_text(base, line1, line2, pal, rng)
 
     final = base.convert("RGB").resize((900, 310), Image.Resampling.LANCZOS)
-    final.save(filepath, "JPEG", quality=86, optimize=True)
+    final.save(filepath, "JPEG", quality=92, subsampling=0, optimize=True)
 
 
 def prepare_all_banners(force_regenerate: bool = False):
