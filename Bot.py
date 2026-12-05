@@ -17,10 +17,10 @@ from datetime import datetime
 from typing import Any, Awaitable, Callable, Dict
 
 try:
-    from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 except ImportError:
     subprocess.check_call([sys.executable, "-m", "pip", "install", "pillow"])
-    from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 import aiosqlite
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
@@ -28,15 +28,24 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import CommandStart, Command
+from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
-    Message, CallbackQuery, ErrorEvent, FSInputFile,
-    InputMediaPhoto, InputMediaDocument,
-    ReplyKeyboardMarkup, ReplyKeyboardRemove, KeyboardButton,
-    InlineKeyboardMarkup, InlineKeyboardButton,
-    BotCommand, BotCommandScopeDefault, TelegramObject
+    BotCommand,
+    BotCommandScopeDefault,
+    CallbackQuery,
+    ErrorEvent,
+    FSInputFile,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputMediaDocument,
+    InputMediaPhoto,
+    KeyboardButton,
+    Message,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+    TelegramObject,
 )
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
@@ -58,26 +67,16 @@ os.makedirs(DATA_DIR, exist_ok=True)
 
 CURRENT_DB_NAME = "bombystore_v10.db"
 DB_PATH = os.path.join(DATA_DIR, CURRENT_DB_NAME)
-IMG_DIR = os.path.join(BASE_DIR, "assets_v18")
-CATALOG_SCHEMA_VERSION = "v12_fortnite_folder"
+IMG_DIR = os.path.join(BASE_DIR, "assets_v20")
+CATALOG_SCHEMA_VERSION = "v20_studio_redesign"
 
 FORTNITE_CAT_IDS = (1, 2, 3)
+HUB_PC_CAT_IDS = (4, 15, 12, 13)
+HUB_MOBILE_CAT_IDS = (5, 6, 7, 8, 9, 10, 11)
+HUB_SERVICES_CAT_IDS = (14, 16, 17, 18, 19)
+
 USERS_PER_PAGE = 8
 REQ_TIMEOUT = 15
-
-PAYMENT_DA_TEXT = (
-    "🧡 <b>Оплата через DonationAlerts:</b>\n"
-    "<blockquote>1. Нажмите кнопку <b>«🧡 Перейти к оплате»</b> ниже.\n"
-    "2. Укажите точную сумму заказа и в сообщении доната напишите номер заказа.\n"
-    "3. После оплаты нажмите <b>«📸 Отправить чек»</b> и прикрепите скриншот.</blockquote>"
-)
-PAYMENT_CRYPTO_TEXT = (
-    "🪙 <b>Оплата криптовалютой (TON / USDT в сети TON):</b>\n"
-    "<blockquote>🌐 Сеть: <b>TON (The Open Network)</b>\n"
-    f"👛 Кошелек: <code>{TON_WALLET}</code></blockquote>\n"
-    "📌 Нажмите на адрес кошелька выше, чтобы скопировать его.\n"
-    "После перевода нажмите <b>«📸 Отправить чек»</b> и прикрепите скриншот транзакции."
-)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 router = Router()
@@ -94,15 +93,23 @@ DOC_META: dict[str, dict[str, str]] = {}
 FILE_HASHES: dict[str, str] = {}
 KNOWN_USERS: set[int] = set()
 ACCEPTED_USERS: set[int] = set()
-_RESOLVED_FONT_PATH: str | None = None
-_FONT_SEARCHED = False
+
+_FONT_CACHE: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
+_RESOLVED_HEAVY_FONT: str | None = None
+_RESOLVED_COND_FONT: str | None = None
+_FONTS_INITIALIZED = False
 
 RAM_CATS: dict[int, dict] = {}
 RAM_CAT_ORDER: list[int] = []
 RAM_PRODS: dict[int, dict] = {}
 RAM_CAT_KBS: dict[int, InlineKeyboardMarkup] = {}
 RAM_CAT_CAPTIONS: dict[int, str] = {}
+
 RAM_CATALOG_KB: InlineKeyboardMarkup | None = None
+RAM_ALL_CATS_KB: InlineKeyboardMarkup | None = None
+RAM_HUB_PC_KB: InlineKeyboardMarkup | None = None
+RAM_HUB_MOBILE_KB: InlineKeyboardMarkup | None = None
+RAM_HUB_SERVICES_KB: InlineKeyboardMarkup | None = None
 RAM_FORTNITE_KB: InlineKeyboardMarkup | None = None
 
 
@@ -117,120 +124,365 @@ class AdminFlow(StatesGroup):
     add_price = State()
 
 
-# ================= КАТАЛОГ ТОВАРОВ =================
+# ================= КАТАЛОГ ТОВАРОВ И БАННЕРОВ =================
+# Формат категории:
+# (id, short_btn, full_title, image_name, banner_spec, description, items)
+# banner_spec: (theme, scene, emblem, line1, line2, subtitle, top_badge, chips)
 CATEGORIES_DATA = [
-    (1, "💎 В-Баксы", "💎 В-Баксы Fortnite", "vbucks.jpg", "purple_forest", ("VBUCKS", ""),
-     "💎 <b>Официальное пополнение В-Баксов Fortnite на ваш аккаунт.</b>\nПеред покупкой убедитесь, что к профилю Epic Games привязан Xbox.",
-     [("800 В-Баксов", "💎 800 ВБ", 499, 399), ("2 400 В-Баксов", "💎 2400 ВБ", 1279, 1023), ("4 500 В-Баксов", "💎 4500 ВБ", 1949, 1559), ("12 500 В-Баксов", "💎 12500 ВБ", 4599, 3679)]),
-    (2, "🎁 ВБ подарком", "🎁 В-Баксы подарком", "gift_vbucks.jpg", "purple_forest", ("GIFT", "VBUCKS"),
-     "🎁 <b>Отправка скинов, кирок и эмоций из магазина Fortnite подарком!</b>\nДобавьте наши аккаунты в друзья за 48 часов до покупки.",
-     [("200 В-Баксов (Подарком)", "🎁 200 ВБ", 170, 136), ("500 В-Баксов (Подарком)", "🎁 500 ВБ", 290, 232), ("800 В-Баксов (Подарком)", "🎁 800 ВБ", 390, 312), ("1 200 В-Баксов (Подарком)", "🎁 1200 ВБ", 550, 440), ("1 500 В-Баксов (Подарком)", "🎁 1500 ВБ", 720, 576), ("1 800 В-Баксов (Подарком)", "🎁 1800 ВБ", 970, 776), ("2 000 В-Баксов (Подарком)", "🎁 2000 ВБ", 1150, 920), ("2 500 В-Баксов (Подарком)", "🎁 2500 ВБ", 1250, 1000)]),
-    (3, "📦 Наборы", "📦 Наборы", "packs.jpg", "purple_forest", ("НАБОРЫ", "FORTNITE"),
-     "📦 <b>Отряд Fortnite (Fortnite Crew), наборы Xbox и покупка игр Epic Games.</b>",
-     [("Отряд Fortnite (Fortnite Crew)", "👑 Отряд", 444, 355), ("Стартер-пак Fortnite (600 ВБ)", "📦 Стартер", 349, 279), ("Боевой Пропуск сезона", "🎫 БП Сезона", 599, 479), ("Набор «Искусный взлом» / ПВЕ", "🛡 Набор ПВЕ", 1199, 959), ("Покупка игр / DLC Epic Games", "🎮 Игры Epic", 215, 172), ("Активация вашего кода Xbox", "🔑 Код Xbox", 100, 80)]),
-    (4, "🌴 GTA VI", "🌴 Покупка игры Grand Theft Auto VI", "gta6.jpg", "gta6_sunset", ("GTA VI", ""),
-     "🌴 <b>Официальная покупка Grand Theft Auto VI для PlayStation и Xbox!</b>",
-     [("GTA VI PlayStation", "🎮 PS • 6479₽", 7199, 6479), ("GTA VI Xbox", "🎮 Xbox • 6209₽", 6899, 6209)]),
-    (5, "🔫 Brawl Stars", "🟢 Гемы и Пропуски Brawl Stars", "brawl.jpg", "violet_neon", ("BRAWL", "STARS"),
-     "🟢 <b>Официальное пополнение гемов и Brawl Pass по вашему Supercell ID.</b>",
-     [("30 Гемов Brawl Stars", "🟢 30 Гемов", 199, 159), ("80 Гемов Brawl Stars", "🟢 80 Гемов", 489, 391), ("170 Гемов Brawl Stars", "🟢 170 Гемов", 979, 783), ("180 Гемов (Акция)", "🔥 180 Акция", 999, 799), ("360 Гемов Brawl Stars", "🟢 360 Гемов", 1949, 1559), ("950 Гемов Brawl Stars", "🟢 950 Гемов", 4199, 3359), ("2000 Гемов Brawl Stars", "🟢 2000 Гемов", 8199, 6559), ("BRAWL PASS", "🎫 PASS", 949, 759), ("BRAWL PASS +", "🎫 PASS+", 969, 775)]),
-    (6, "👑 Clash Royale", "👑 Гемы и Pass Clash Royale", "clash.jpg", "blue_royal", ("CLASH", "ROYALE"),
-     "👑 <b>Пополнение гемов и боевых пропусков Clash Royale через Supercell ID.</b>",
-     [("80 + 8 Гемов CR", "💎 88 Гемов", 169, 135), ("500 + 50 Гемов CR", "💎 550 Гемов", 479, 383), ("1200 + 120 Гемов CR", "💎 1320 Гемов", 919, 735), ("2500 + 250 Гемов CR", "💎 2750 Гемов", 1679, 1343), ("6500 + 650 Гемов CR", "💎 7150 Гемов", 3979, 3183), ("14000 + 1400 Гемов CR", "💎 15400 Гем", 7499, 5999), ("GOLD PASS", "🎫 GOLD", 549, 439), ("DIAMOND PASS", "🎫 DIAMOND", 999, 799)]),
-    (7, "⚔️ Clash of Clans", "⚔️ Гемы и Пропуски Clash of Clans", "coc.jpg", "gold_forest", ("CLASH OF", "CLANS"),
-     "⚔️ <b>Пополнение гемов и пропусков событий Clash of Clans по Supercell ID.</b>",
-     [("80 Гемов Clash of Clans", "💎 80 Гемов", 119, 95), ("500 Гемов Clash of Clans", "💎 500 Гемов", 499, 399), ("1200 Гемов Clash of Clans", "💎 1200 Гемов", 999, 799), ("2500 Гемов Clash of Clans", "💎 2500 Гемов", 1899, 1519), ("6500 Гемов Clash of Clans", "💎 6500 Гемов", 4499, 3599), ("Мини-пропуск события CC", "🎫 Мини-Пасс", 339, 271)]),
-    (8, "🎲 Roblox", "🎲 Коды Robux для РФ — Roblox", "roblox.jpg", "red_forest", ("ROBLOX", "ROBUX"),
-     "🎲 <b>Цифровые коды пополнения Robux для аккаунтов РФ и любого региона.</b>",
-     [("199 Robux (Код РФ)", "🎲 199 R$", 279, 223), ("255 Robux (Код РФ)", "🎲 255 R$", 364, 291), ("395 Robux (Код РФ)", "🎲 395 R$", 559, 447), ("715 Robux (Код РФ)", "🎲 715 R$", 1009, 807), ("1500 Robux (Код РФ)", "🎲 1500 R$", 2099, 1679), ("4500 Robux (Код РФ)", "🎲 4500 R$", 5999, 4799)]),
-    (9, "🌙 Genshin Impact", "🌙 Пополнение Genshin Impact по UID", "genshin.jpg", "cyan_night", ("GENSHIN", "IMPACT"),
-     "🌙 <b>Моментальное пополнение Кристаллов Сотворения и Луны по UID и серверу.</b>",
-     [("Гранулы времени", "⏳ Гранулы", 105, 84), ("Благословение полой луны", "🌙 Полая Луна", 491, 393), ("Кристаллы Сотворения (Пакет)", "💎 Пакет 500", 500, 400), ("980 + 110 Кристаллов", "💎 1090 Крист", 1399, 1119), ("1980 + 260 Кристаллов", "💎 2240 Крист", 2799, 2239), ("6480 + 1600 Кристаллов", "💎 8080 Крист", 8499, 6799)]),
-    (10, "🎯 Standoff 2", "🎯 Голда Standoff 2 по ID", "standoff.jpg", "red_forest", ("STANDOFF 2", "GOLD"),
-     "🎯 <b>Быстрое пополнение голды (Gold) в Standoff 2 по игровому ID.</b>",
-     [("100 Gold (По ID)", "🎯 100 G", 109, 87), ("200 Gold (По ID)", "🎯 200 G", 219, 175), ("500 Gold (По ID)", "🎯 500 G", 600, 480), ("1000 Gold (По ID)", "🎯 1000 G", 1100, 880), ("3000 Gold (По ID)", "🎯 3000 G", 2600, 2080)]),
-    (11, "🔥 Free Fire", "💎 Алмазы Free Fire", "freefire.jpg", "red_forest", ("FREE", "FIRE"),
-     "💎 <b>Быстрое зачисление алмазов (Diamonds) на ваш аккаунт Free Fire.</b>",
-     [("100 Diamonds", "💎 100 Алм.", 179, 143), ("210 Diamonds", "💎 210 Алм.", 269, 215), ("530 Diamonds", "💎 530 Алм.", 579, 463), ("645 Diamonds", "💎 645 Алм.", 749, 599), ("1080 Diamonds", "💎 1080 Алм.", 1049, 839), ("2200 Diamonds", "💎 2200 Алм.", 2049, 1639), ("4450 Diamonds", "💎 4450 Алм.", 4499, 3599), ("6900 Diamonds", "💎 6900 Алм.", 6749, 5399)]),
-    (12, "🪂 PUBG / Шутеры", "🪂 G-Coin PUBG и Arena Breakout", "pubg.jpg", "gold_forest", ("PUBG", "G-COIN"),
-     "🪂 <b>Коды G-Coin для Steam-версии PUBG и облигации для Arena Breakout.</b>",
-     [("100 G-Coin PUBG", "🪂 100 GC", 85, 68), ("500 + 10 G-Coin PUBG", "🪂 510 GC", 419, 335), ("1000 + 50 G-Coin PUBG", "🪂 1050 GC", 839, 671), ("2500 + 200 G-Coin PUBG", "🪂 2700 GC", 2099, 1679), ("5000 + 500 G-Coin PUBG", "🪂 5500 GC", 4189, 3351), ("Облигации Arena Breakout", "🎖 Arena 60", 119, 95)]),
-    (13, "💰 Вирты GTA/BR", "💰 Вирты GTA 5 и Black Russia", "virts.jpg", "gold_forest", ("ВИРТЫ", ""),
-     "💰 <b>Быстрая доставка игровой валюты на ваш сервер.</b>",
-     [("1kk Виртов", "💰 1kk", 149, 119), ("5kk Виртов", "💰 5kk", 689, 551), ("10kk Виртов", "💰 10kk", 999, 799), ("15kk Виртов", "💰 15kk", 1299, 1039), ("30kk Виртов", "💰 30kk", 1899, 1519)]),
-    (14, "⭐ Telegram", "⭐ Telegram Premium и Звёзды (Stars)", "tg_prem.jpg", "blue_royal", ("Telegram", "Premium"),
-     "⭐ <b>Telegram Premium и Звёзды (Stars) по @username без входа в аккаунт.</b>",
-     [("Telegram Premium 30 дней", "⭐ Prem 30д", 249, 199), ("Telegram Premium 90 дней", "⭐ Prem 90д", 749, 599), ("Telegram Premium 365 дней", "⭐ Prem 1 Год", 1999, 1599), ("100 Звёзд Telegram (Stars)", "✨ 100 Stars", 199, 159), ("250 Звёзд Telegram (Stars)", "✨ 250 Stars", 489, 391), ("500 Звёзд Telegram (Stars)", "✨ 500 Stars", 949, 759), ("1000 Звёзд Telegram (Stars)", "✨ 1000 Stars", 1849, 1479), ("2500 Звёзд Telegram (Stars)", "✨ 2500 Stars", 4499, 3599)]),
-    (15, "🧿 Steam", "🧿 Пополнение баланса и Игры Steam", "steam.jpg", "cyan_night", ("STEAM", "STORE"),
-     "🧿 <b>Пополнение кошелька Steam (РФ / СНГ / КЗ) по логину и игры подарком.</b>",
-     [("Пополнение Steam на 250 ₽", "🧿 250 ₽", 290, 232), ("Пополнение Steam на 500 ₽", "🧿 500 ₽", 560, 448), ("Пополнение Steam на 1000 ₽", "🧿 1000 ₽", 1120, 896), ("Пополнение Steam на 2000 ₽", "🧿 2000 ₽", 2200, 1760), ("Пополнение Steam на 5000 ₽", "🧿 5000 ₽", 5450, 4360), ("Игра подарком (Steam Gift)", "🎁 Steam Gift", 499, 399)]),
-    (16, "🔮 Discord Nitro", "🔮 Discord N1tro (Любой аккаунт)", "nitro.jpg", "violet_neon", ("Discord", "N1tro"),
-     "🔮 <b>Официальная подписка Discord Nitro Classic и Full на любой аккаунт!</b>",
-     [("Discord Nitro Classic 30 дн.", "🔮 Clas 30д", 250, 200), ("Discord Nitro Classic 365 дн.", "🔮 Clas Год", 1500, 1200), ("Discord Nitro Full 30 дн.", "🚀 Full 30д", 400, 320), ("Discord Nitro Full 365 дн.", "🚀 Full Год", 3050, 2440)]),
-    (17, "🤖 ИИ и Spotify", "🤖 Подписки ChatGPT и Spotify Premium", "ai_spotify.jpg", "emerald_forest", ("SPOTIFY", "& AI"),
-     "🤖 <b>Оформление зарубежных подписок ChatGPT и Spotify Premium.</b>",
-     [("ChatGPT GO (1 месяц)", "🤖 GPT GO", 499, 399), ("ChatGPT Plus (1 месяц)", "🧠 GPT Plus", 1999, 1599), ("Spotify Premium 1 мес.", "🎧 Spotify 1м", 349, 279), ("Spotify Premium 3 мес.", "🎧 Spotify 3м", 899, 719), ("Spotify Premium 12 мес.", "🎧 Spotify 1г", 2499, 1999)]),
-    (18, "🔻 ExitLag", "🔻 Ключи активации ExitLag", "exitlag.jpg", "red_forest", ("ExitLag", ""),
-     "🔻 <b>Лицензионные коды ExitLag для снижения пинга в играх.</b>",
-     [("ExitLag 3 дня", "🔻 3 дня", 20, 16), ("ExitLag 15 дней", "🔻 15 дней", 120, 96), ("ExitLag 30 дней", "🔻 30 дней", 200, 160), ("ExitLag 60 дней", "🔻 60 дней", 400, 320), ("ExitLag 100 дней", "🔻 100 дней", 500, 400), ("ExitLag 150 дней", "🔻 150 дней", 550, 440), ("ExitLag 200 дней", "🔻 200 дней", 600, 480), ("ExitLag 300 дней", "🔻 300 дней", 700, 560)]),
-    (19, "💳 Банки / Биржи", "💳 Зарубежные Банки и Верификация", "banks.jpg", "cyan_night", ("БАНКИ", "ВЕРИФИКАЦИЯ"),
-     "💳 <b>Готовые личные кабинеты зарубежных банков и верификация криптобирж.</b>",
-     [("Ozan (Банк Турции)", "💳 Ozan", 999, 799), ("Belo (Банк Аргентины)", "💳 Belo", 1499, 1199), ("Bybit (Верификация)", "📈 Bybit", 1499, 1199), ("Binance (Верификация)", "📈 Binance", 1599, 1279), ("Huobi (Верификация)", "📈 Huobi", 1299, 1039), ("Ozon (Верификация)", "💳 Ozon", 999, 799), ("Yoomoney/Qiwi (Турция)", "💳 ЮMoney", 249, 199)]),
+    (
+        1,
+        "💎 В-Баксы",
+        "💎 В-Баксы Fortnite",
+        "vbucks.jpg",
+        ("cyber_purple", "mythic", "vbucks", "В-БАКСЫ", "FORTNITE", "ОФИЦИАЛЬНОЕ ПОПОЛНЕНИЕ НА АККАУНТ", "BOMBYCH STORE  •  FORTNITE SERIES", ["XBOX ОФИЦИАЛЬНО", "БЕЗ РИСКА БАНА", "БЫСТРАЯ ВЫДАЧА"]),
+        "Официальное пополнение В-Баксов на ваш аккаунт Epic Games.\nПеред покупкой убедитесь, что к профилю привязан аккаунт Xbox.",
+        [
+            ("800 В-Баксов", "💎 800 ВБ", 499, 399),
+            ("2 400 В-Баксов", "💎 2 400 ВБ", 1279, 1023),
+            ("4 500 В-Баксов", "💎 4 500 ВБ", 1949, 1559),
+            ("12 500 В-Баксов", "💎 12 500 ВБ", 4599, 3679),
+        ],
+    ),
+    (
+        2,
+        "🎁 Подарки FN",
+        "🎁 Подарки из магазина Fortnite",
+        "gift_vbucks.jpg",
+        ("indigo_nitro", "mythic", "gift_box", "ПОДАРКИ", "FORTNITE", "СКИНЫ, КИРКИ И ЭМОЦИИ ПОДАРКОМ", "BOMBYCH STORE  •  FORTNITE GIFTS", ["БЕЗ ВХОДА В АККАУНТ", "ЛЮБОЙ ПРЕДМЕТ", "100% ГАРАНТИЯ"]),
+        "Отправка скинов, кирок, танцев и бандлов из магазина предметов подарком.\nДобавьте наши аккаунты в друзья минимум за 48 часов до покупки.",
+        [
+            ("Подарок на 200 В-Баксов", "🎁 200 ВБ", 170, 136),
+            ("Подарок на 500 В-Баксов", "🎁 500 ВБ", 290, 232),
+            ("Подарок на 800 В-Баксов", "🎁 800 ВБ", 390, 312),
+            ("Подарок на 1 200 В-Баксов", "🎁 1 200 ВБ", 550, 440),
+            ("Подарок на 1 500 В-Баксов", "🎁 1 500 ВБ", 720, 576),
+            ("Подарок на 1 800 В-Баксов", "🎁 1 800 ВБ", 970, 776),
+            ("Подарок на 2 000 В-Баксов", "🎁 2 000 ВБ", 1150, 920),
+            ("Подарок на 2 500 В-Баксов", "🎁 2 500 ВБ", 1250, 1000),
+        ],
+    ),
+    (
+        3,
+        "📦 Наборы и Отряд",
+        "📦 Отряд Fortnite и Наборы",
+        "packs.jpg",
+        ("royal_azure", "mythic", "crown_shield", "НАБОРЫ", "И ОТРЯД FN", "FORTNITE CREW, БОЕВОЙ ПРОПУСК И ПАКИ", "BOMBYCH STORE  •  FORTNITE PACKS", ["FORTNITE CREW", "БОЕВОЙ ПРОПУСК", "СТАРТЕР-ПАКИ"]),
+        "Подписка «Отряд Fortnite» (Fortnite Crew), боевой пропуск, стартер-паки и активация ключей Xbox.",
+        [
+            ("Отряд Fortnite (Fortnite Crew)", "👑 Отряд FN", 444, 355),
+            ("Стартер-пак Fortnite (600 ВБ)", "📦 Стартер", 349, 279),
+            ("Боевой Пропуск сезона", "🎫 БП Сезона", 599, 479),
+            ("Набор «Искусный взлом» / ПВЕ", "🛡 Набор ПВЕ", 1199, 959),
+            ("Покупка игр / DLC Epic Games", "🎮 Игры Epic", 215, 172),
+            ("Активация вашего кода Xbox", "🔑 Код Xbox", 100, 80),
+        ],
+    ),
+    (
+        4,
+        "🌴 GTA VI",
+        "🌴 Grand Theft Auto VI (PS5 / Xbox)",
+        "gta6.jpg",
+        ("vice_sunset", "vice", "vice_vi", "GRAND THEFT", "AUTO VI", "ОФИЦИАЛЬНАЯ ПОКУПКА ДЛЯ PS5 И XBOX", "BOMBYCH STORE  •  CONSOLE EDITION", ["PLAYSTATION 5", "XBOX SERIES X|S", "ЛИЦЕНЗИЯ 100%"]),
+        "Официальное издание Grand Theft Auto VI на ваш аккаунт PlayStation или Xbox с полной гарантией.",
+        [
+            ("GTA VI для PlayStation 5", "🎮 PS5", 7199, 6479),
+            ("GTA VI для Xbox Series X|S", "🎮 Xbox", 6899, 6209),
+        ],
+    ),
+    (
+        5,
+        "⭐ Brawl Stars",
+        "⭐ Гемы и Brawl Pass — Brawl Stars",
+        "brawl.jpg",
+        ("cyber_purple", "mythic", "brawl_star", "BRAWL", "STARS", "ГЕМЫ И BRAWL PASS ПО SUPERCELL ID", "BOMBYCH STORE  •  SUPERCELL", ["SUPERCELL ID", "BRAWL PASS PLUS", "БЫСТРОЕ ЗАЧИСЛЕНИЕ"]),
+        "Официальное пополнение гемов и пропусков Brawl Pass напрямую через Supercell ID.",
+        [
+            ("30 Гемов Brawl Stars", "⭐ 30 Гемов", 199, 159),
+            ("80 Гемов Brawl Stars", "⭐ 80 Гемов", 489, 391),
+            ("170 Гемов Brawl Stars", "⭐ 170 Гемов", 979, 783),
+            ("180 Гемов (Акция)", "🔥 180 Акция", 999, 799),
+            ("360 Гемов Brawl Stars", "⭐ 360 Гемов", 1949, 1559),
+            ("950 Гемов Brawl Stars", "⭐ 950 Гемов", 4199, 3359),
+            ("2000 Гемов Brawl Stars", "⭐ 2 000 Гемов", 8199, 6559),
+            ("Brawl Pass", "🎫 Pass", 949, 759),
+            ("Brawl Pass Plus", "👑 Pass+", 969, 775),
+        ],
+    ),
+    (
+        6,
+        "👑 Clash Royale",
+        "👑 Гемы и Pass — Clash Royale",
+        "clash.jpg",
+        ("royal_azure", "mythic", "crown_shield", "CLASH", "ROYALE", "ГЕМЫ, GOLD И DIAMOND PASS", "BOMBYCH STORE  •  SUPERCELL", ["SUPERCELL ID", "DIAMOND PASS", "ОФИЦИАЛЬНО"]),
+        "Пополнение гемов и сезонных пропусков Clash Royale на ваш аккаунт через Supercell ID.",
+        [
+            ("80 + 8 Гемов CR", "💎 88 Гемов", 169, 135),
+            ("500 + 50 Гемов CR", "💎 550 Гемов", 479, 383),
+            ("1200 + 120 Гемов CR", "💎 1 320 Гемов", 919, 735),
+            ("2500 + 250 Гемов CR", "💎 2 750 Гемов", 1679, 1343),
+            ("6500 + 650 Гемов CR", "💎 7 150 Гемов", 3979, 3183),
+            ("14000 + 1400 Гемов CR", "💎 15 400 Гем", 7499, 5999),
+            ("Gold Pass", "🎫 Gold", 549, 439),
+            ("Diamond Pass", "👑 Diamond", 999, 799),
+        ],
+    ),
+    (
+        7,
+        "⚔️ Clash of Clans",
+        "⚔️ Гемы и Пропуски — Clash of Clans",
+        "coc.jpg",
+        ("solar_gold", "mythic", "swords", "CLASH OF", "CLANS", "ГЕМЫ И ПРОПУСКИ ПО SUPERCELL ID", "BOMBYCH STORE  •  SUPERCELL", ["SUPERCELL ID", "ПРОПУСКИ СОБЫТИЙ", "СКИДКА ДО 20%"]),
+        "Пополнение кристаллов и пропусков событий Clash of Clans через официальный Supercell ID.",
+        [
+            ("80 Гемов Clash of Clans", "💎 80 Гемов", 119, 95),
+            ("500 Гемов Clash of Clans", "💎 500 Гемов", 499, 399),
+            ("1200 Гемов Clash of Clans", "💎 1 200 Гемов", 999, 799),
+            ("2500 Гемов Clash of Clans", "💎 2 500 Гемов", 1899, 1519),
+            ("6500 Гемов Clash of Clans", "💎 6 500 Гемов", 4499, 3599),
+            ("Мини-пропуск события", "🎫 Мини-Пасс", 339, 271),
+        ],
+    ),
+    (
+        8,
+        "🎲 Roblox",
+        "🎲 Коды пополнения Robux — Roblox",
+        "roblox.jpg",
+        ("crimson_strike", "mythic", "robux_hex", "ROBLOX", "ROBUX КОДЫ", "ЦИФРОВЫЕ КЛЮЧИ ДЛЯ РФ И ЛЮБОГО РЕГИОНА", "BOMBYCH STORE  •  ROBLOX GIFT CARDS", ["ДЛЯ АККАУНТОВ РФ", "БЕЗ ПЕРЕДАЧИ ДАННЫХ", "МОМЕНТАЛЬНЫЙ КОД"]),
+        "Лицензионные коды пополнения Robux — активируются напрямую на вашем аккаунте РФ и любого региона.",
+        [
+            ("199 Robux (Код РФ)", "🎲 199 R$", 279, 223),
+            ("255 Robux (Код РФ)", "🎲 255 R$", 364, 291),
+            ("395 Robux (Код РФ)", "🎲 395 R$", 559, 447),
+            ("715 Robux (Код РФ)", "🎲 715 R$", 1009, 807),
+            ("1500 Robux (Код РФ)", "🎲 1 500 R$", 2099, 1679),
+            ("4500 Robux (Код РФ)", "🎲 4 500 R$", 5999, 4799),
+        ],
+    ),
+    (
+        9,
+        "🌙 Genshin Impact",
+        "🌙 Кристаллы и Луна — Genshin Impact",
+        "genshin.jpg",
+        ("arctic_cyan", "mythic", "primogem", "GENSHIN", "IMPACT", "КРИСТАЛЛЫ И ПОЛАЯ ЛУНА ПО UID", "BOMBYCH STORE  •  HOYOVERSE", ["ПО UID И СЕРВЕРУ", "БЕЗ ВХОДА В ИГРУ", "100% БЕЗОПАСНО"]),
+        "Моментальное зачисление Кристаллов Сотворения и Благословения полой луны по вашему UID и серверу.",
+        [
+            ("Гранулы времени", "⏳ Гранулы", 105, 84),
+            ("Благословение полой луны", "🌙 Полая Луна", 491, 393),
+            ("Кристаллы Сотворения (Пакет)", "💎 Пакет 500", 500, 400),
+            ("980 + 110 Кристаллов", "💎 1 090 Крист", 1399, 1119),
+            ("1980 + 260 Кристаллов", "💎 2 240 Крист", 2799, 2239),
+            ("6480 + 1600 Кристаллов", "💎 8 080 Крист", 8499, 6799),
+        ],
+    ),
+    (
+        10,
+        "🎯 Standoff 2",
+        "🎯 Голда по ID — Standoff 2",
+        "standoff.jpg",
+        ("crimson_strike", "cyber", "crosshair", "STANDOFF 2", "GOLD ПО ID", "МОМЕНТАЛЬНОЕ ПОПОЛНЕНИЕ ИГРОВОЙ ГОЛДЫ", "BOMBYCH STORE  •  MOBILE ESPORTS", ["ПО ИГРОВОМУ ID", "БЕЗ ВХОДА В АККАУНТ", "ВЫГОДНЫЙ КУРС"]),
+        "Быстрое и безопасное пополнение голды (Gold) в Standoff 2 только по вашему игровому ID.",
+        [
+            ("100 Gold (По ID)", "🎯 100 G", 109, 87),
+            ("200 Gold (По ID)", "🎯 200 G", 219, 175),
+            ("500 Gold (По ID)", "🎯 500 G", 600, 480),
+            ("1000 Gold (По ID)", "🎯 1 000 G", 1100, 880),
+            ("3000 Gold (По ID)", "🎯 3 000 G", 2600, 2080),
+        ],
+    ),
+    (
+        11,
+        "🔥 Free Fire",
+        "🔥 Алмазы — Free Fire",
+        "freefire.jpg",
+        ("solar_gold", "cyber", "flame_gem", "FREE FIRE", "АЛМАЗЫ", "БЫСТРОЕ ЗАЧИСЛЕНИЕ DIAMONDS НА АККАУНТ", "BOMBYCH STORE  •  BATTLE ROYALE", ["ПО ID ИГРОКА", "ОФИЦИАЛЬНО", "ВЫГОДНЫЕ ПАКЕТЫ"]),
+        "Быстрое пополнение алмазов (Diamonds) на ваш игровой профиль Free Fire.",
+        [
+            ("100 Diamonds", "💎 100 Алм.", 179, 143),
+            ("210 Diamonds", "💎 210 Алм.", 269, 215),
+            ("530 Diamonds", "💎 530 Алм.", 579, 463),
+            ("645 Diamonds", "💎 645 Алм.", 749, 599),
+            ("1080 Diamonds", "💎 1 080 Алм.", 1049, 839),
+            ("2200 Diamonds", "💎 2 200 Алм.", 2049, 1639),
+            ("4450 Diamonds", "💎 4 450 Алм.", 4499, 3599),
+            ("6900 Diamonds", "💎 6 900 Алм.", 6749, 5399),
+        ],
+    ),
+    (
+        12,
+        "🪂 PUBG / Breakout",
+        "🪂 PUBG G-Coin и Arena Breakout",
+        "pubg.jpg",
+        ("solar_gold", "cyber", "crosshair", "PUBG G-COIN", "& BREAKOUT", "КОДЫ G-COIN STEAM И ОБЛИГАЦИИ ARENA", "BOMBYCH STORE  •  TACTICAL SHOOTERS", ["STEAM ВЕРСИЯ", "ARENA BREAKOUT", "ЛИЦЕНЗИОННЫЕ КОДЫ"]),
+        "Цифровые коды G-Coin для Steam-версии PUBG и облигации для Arena Breakout.",
+        [
+            ("100 G-Coin PUBG", "🪂 100 GC", 85, 68),
+            ("500 + 10 G-Coin PUBG", "🪂 510 GC", 419, 335),
+            ("1000 + 50 G-Coin PUBG", "🪂 1 050 GC", 839, 671),
+            ("2500 + 200 G-Coin PUBG", "🪂 2 700 GC", 2099, 1679),
+            ("5000 + 500 G-Coin PUBG", "🪂 5 500 GC", 4189, 3351),
+            ("Облигации Arena Breakout", "🎖 Arena 60", 119, 95),
+        ],
+    ),
+    (
+        13,
+        "💰 Вирты GTA / BR",
+        "💰 Вирты GTA 5 RP и Black Russia",
+        "virts.jpg",
+        ("vice_sunset", "vice", "cash_stack", "ВИРТЫ GTA 5", "& BLACK RUSSIA", "БЫСТРАЯ ДОСТАВКА ВАЛЮТЫ НА ВАШ СЕРВЕР", "BOMBYCH STORE  •  RP CURRENCY", ["ЛЮБОЙ СЕРВЕР", "БЕЗОПАСНАЯ ПЕРЕДАЧА", "ЛУЧШИЙ КУРС"]),
+        "Надёжная и быстрая доставка игровой валюты на ваш сервер GTA 5 RP или Black Russia.",
+        [
+            ("1kk Виртов", "💰 1kk", 149, 119),
+            ("5kk Виртов", "💰 5kk", 689, 551),
+            ("10kk Виртов", "💰 10kk", 999, 799),
+            ("15kk Виртов", "💰 15kk", 1299, 1039),
+            ("30kk Виртов", "💰 30kk", 1899, 1519),
+        ],
+    ),
+    (
+        14,
+        "✈️ Telegram",
+        "✈️ Telegram Premium и Звёзды (Stars)",
+        "tg_prem.jpg",
+        ("royal_azure", "fintech", "telegram", "TELEGRAM", "PREMIUM & STARS", "МОМЕНТАЛЬНО ПО @USERNAME БЕЗ ВХОДА", "BOMBYCH STORE  •  TELEGRAM SERVICES", ["ПО @USERNAME", "STARS И ПОДПИСКИ", "БЕЗ ВХОДА В АККАУНТ"]),
+        "Официальная отправка Telegram Premium и Звёзд (Stars) прямо по вашему @username без входа в аккаунт.",
+        [
+            ("Telegram Premium 30 дней", "⭐ Prem 30д", 249, 199),
+            ("Telegram Premium 90 дней", "⭐ Prem 90д", 749, 599),
+            ("Telegram Premium 365 дней", "👑 Prem 1 Год", 1999, 1599),
+            ("100 Звёзд Telegram (Stars)", "✨ 100 Stars", 199, 159),
+            ("250 Звёзд Telegram (Stars)", "✨ 250 Stars", 489, 391),
+            ("500 Звёзд Telegram (Stars)", "✨ 500 Stars", 949, 759),
+            ("1000 Звёзд Telegram (Stars)", "✨ 1 000 Stars", 1849, 1479),
+            ("2500 Звёзд Telegram (Stars)", "✨ 2 500 Stars", 4499, 3599),
+        ],
+    ),
+    (
+        15,
+        "💠 Steam",
+        "💠 Пополнение кошелька и Игры Steam",
+        "steam.jpg",
+        ("arctic_cyan", "fintech", "steam_wheel", "STEAM", "БАЛАНС И ИГРЫ", "ПОПОЛНЕНИЕ ПО ЛОГИНУ ДЛЯ РФ, СНГ И КЗ", "BOMBYCH STORE  •  VALVE STEAM", ["ПО ЛОГИНУ STEAM", "РФ / КЗ / СНГ", "ИГРЫ ПОДАРКОМ"]),
+        "Моментальное пополнение баланса Steam (РФ, Казахстан, СНГ) по логину и отправка игр подарком.",
+        [
+            ("Пополнение Steam на 250 ₽", "💠 250 ₽", 290, 232),
+            ("Пополнение Steam на 500 ₽", "💠 500 ₽", 560, 448),
+            ("Пополнение Steam на 1000 ₽", "💠 1 000 ₽", 1120, 896),
+            ("Пополнение Steam на 2000 ₽", "💠 2 000 ₽", 2200, 1760),
+            ("Пополнение Steam на 5000 ₽", "💠 5 000 ₽", 5450, 4360),
+            ("Игра подарком (Steam Gift)", "🎁 Steam Gift", 499, 399),
+        ],
+    ),
+    (
+        16,
+        "🔮 Discord Nitro",
+        "🔮 Подписка Discord Nitro",
+        "nitro.jpg",
+        ("indigo_nitro", "fintech", "nitro_boost", "DISCORD", "NITRO", "ОФИЦИАЛЬНАЯ ПОДПИСКА НА ЛЮБОЙ АККАУНТ", "BOMBYCH STORE  •  DISCORD BOOST", ["ЛЮБОЙ АККАУНТ", "BASIC И FULL", "ГАРАНТИЯ СРОКА"]),
+        "Официальная подписка Discord Nitro Classic и Full — подходит для любых российских и зарубежных аккаунтов.",
+        [
+            ("Discord Nitro Classic 30 дн.", "🔮 Classic 30д", 250, 200),
+            ("Discord Nitro Classic 365 дн.", "🔮 Classic Год", 1500, 1200),
+            ("Discord Nitro Full 30 дн.", "🚀 Full 30д", 400, 320),
+            ("Discord Nitro Full 365 дн.", "🚀 Full Год", 3050, 2440),
+        ],
+    ),
+    (
+        17,
+        "🧠 ChatGPT и Spotify",
+        "🧠 Подписки ChatGPT и Spotify Premium",
+        "ai_spotify.jpg",
+        ("emerald_matrix", "fintech", "ai_wave", "CHATGPT", "& SPOTIFY", "ЗАРУБЕЖНЫЕ ПОДПИСКИ НА ВАШ АККАУНТ", "BOMBYCH STORE  •  AI & MUSIC", ["CHATGPT PLUS", "SPOTIFY PREMIUM", "ГАРАНТИЯ СРОКА"]),
+        "Быстрое подключение зарубежных подписок ChatGPT Plus / GO и индивидуального Spotify Premium.",
+        [
+            ("ChatGPT GO (1 месяц)", "🤖 GPT GO", 499, 399),
+            ("ChatGPT Plus (1 месяц)", "🧠 GPT Plus", 1999, 1599),
+            ("Spotify Premium 1 мес.", "🎧 Spotify 1м", 349, 279),
+            ("Spotify Premium 3 мес.", "🎧 Spotify 3м", 899, 719),
+            ("Spotify Premium 12 мес.", "🎧 Spotify 1г", 2499, 1999),
+        ],
+    ),
+    (
+        18,
+        "⚡ ExitLag",
+        "⚡ Ключи активации ExitLag",
+        "exitlag.jpg",
+        ("crimson_strike", "cyber", "ping_bolt", "EXITLAG", "КЛЮЧИ АКТИВАЦИИ", "МАКСИМАЛЬНОЕ СНИЖЕНИЕ ПИНГА В ИГРАХ", "BOMBYCH STORE  •  GAMING NETWORK", ["ЛИЦЕНЗИОННЫЙ КОД", "ОТ 3 ДО 300 ДНЕЙ", "МОМЕНТАЛЬНО"]),
+        "Официальные коды активации ExitLag для стабилизации соединения и минимального пинга на любых серверах.",
+        [
+            ("ExitLag 3 дня", "⚡ 3 дня", 20, 16),
+            ("ExitLag 15 дней", "⚡ 15 дней", 120, 96),
+            ("ExitLag 30 дней", "⚡ 30 дней", 200, 160),
+            ("ExitLag 60 дней", "⚡ 60 дней", 400, 320),
+            ("ExitLag 100 дней", "⚡ 100 дней", 500, 400),
+            ("ExitLag 150 дней", "⚡ 150 дней", 550, 440),
+            ("ExitLag 200 дней", "⚡ 200 дней", 600, 480),
+            ("ExitLag 300 дней", "⚡ 300 дней", 700, 560),
+        ],
+    ),
+    (
+        19,
+        "💳 Банки и Биржи",
+        "💳 Зарубежные Банки и Верификация",
+        "banks.jpg",
+        ("arctic_cyan", "fintech", "bank_card", "ЗАРУБЕЖНЫЕ", "БАНКИ И БИРЖИ", "ГОТОВЫЕ КАБИНЕТЫ И ВЕРИФИКАЦИЯ KYC", "BOMBYCH STORE  •  FINTECH & CRYPTO", ["ТУРЦИЯ И АРГЕНТИНА", "BYBIT И BINANCE", "ПОЛНЫЙ ДОСТУП"]),
+        "Готовые личные кабинеты зарубежных банков для оплаты сервисов и верификация криптобирж.",
+        [
+            ("Ozan (Банк Турции)", "💳 Ozan", 999, 799),
+            ("Belo (Банк Аргентины)", "💳 Belo", 1499, 1199),
+            ("Bybit (Верификация)", "📈 Bybit", 1499, 1199),
+            ("Binance (Верификация)", "📈 Binance", 1599, 1279),
+            ("Huobi (Верификация)", "📈 Huobi", 1299, 1039),
+            ("Ozon Банк (Верификация)", "💳 Ozon", 999, 799),
+            ("ЮMoney (Верификация)", "💳 ЮMoney", 249, 199),
+        ],
+    ),
 ]
 
-USER_UPLOADED_MAP = {
-    "logo.jpg": ["4.jpg", "logo.jpg", "logo.png"],
-    "vbucks.jpg": ["vbucks.jpg", "1 (1).jpg", "1_3.jpg", "vbucks.png"],
-    "gift_vbucks.jpg": ["gifts.jpg", "xs1.jpg", "gift_vbucks.jpg", "gift_vbucks.png"],
-    "nitro.jpg": ["nitro.jpg", "1.jpg", "1_2.jpg", "nitro.png"],
-    "tg_prem.jpg": ["tg_prem.jpg", "-1.png", "tg_prem.png"],
-    "exitlag.jpg": ["exitlag.jpg", "891.jpg", "exitlag.png"],
-    "brawl.jpg": ["brawl.jpg", "brawl.png"],
-    "info.jpg": ["information.png", "info.png", "info.jpg"],
-}
-
 SERVICE_BANNERS = [
-    ("main.jpg", "purple_forest", ("BOMBYCH", "STORE")),
-    ("catalog.jpg", "purple_forest", ("КАТАЛОГ", "")),
-    ("fortnite.jpg", "purple_forest", ("FORTNITE", "")),
-    ("profile.jpg", "violet_neon", ("ПРОФИЛЬ", "")),
-    ("referral.jpg", "emerald_forest", ("РЕФЕРАЛКА", f"{REF_PERCENT}% БОНУС")),
-    ("info.jpg", "purple_forest", ("INFORMATION", "")),
-    ("rules.jpg", "purple_forest", ("ПРАВИЛА", "")),
-    ("xbox.jpg", "cyan_night", ("ПРИВЯЗКА", "")),
-    ("support.jpg", "blue_royal", ("ПОДДЕРЖКА", "")),
-    ("terms.jpg", "violet_neon", ("ПОЛЬЗОВАТЕЛЬСКОЕ", "СОГЛАШЕНИЕ")),
-    ("privacy.jpg", "cyan_night", ("ПОЛИТИКА", "КОНФИДЕНЦИАЛЬНОСТИ")),
+    ("main.jpg", ("cyber_purple", "fintech", "gamepad", "BOMBYCH STORE", "", "МАГАЗИН ИГРОВОГО ДОНАТА И ПОДПИСОК", "BOMBYCH STORE  •  OFFICIAL SHOP", ["100% ГАРАНТИЯ", "СКИДКИ ДО 25%", "ВЫДАЧА 05:00–22:00"])),
+    ("catalog.jpg", ("cyber_purple", "fintech", "catalog_grid", "КАТАЛОГ", "ТОВАРОВ", "19 КАТЕГОРИЙ ИГР, ВАЛЮТЫ И СЕРВИСОВ", "BOMBYCH STORE  •  MARKETPLACE", ["ИГРЫ ПК И КОНСОЛИ", "МОБИЛЬНЫЕ ХИТЫ", "ПОДПИСКИ И БАНКИ"])),
+    ("hub_pc.jpg", ("indigo_nitro", "cyber", "gamepad", "ПК И КОНСОЛИ", "", "FORTNITE  •  GTA VI  •  STEAM  •  PUBG", "BOMBYCH STORE  •  PC & CONSOLE", ["ЛИЦЕНЗИОННЫЕ ИГРЫ", "ОФИЦИАЛЬНО", "БЫСТРАЯ ВЫДАЧА"])),
+    ("hub_mobile.jpg", ("vice_sunset", "mythic", "mobile_pro", "МОБИЛЬНЫЕ", "ИГРЫ", "SUPERCELL  •  ROBLOX  •  GENSHIN  •  SO2", "BOMBYCH STORE  •  MOBILE GAMING", ["ПО UID И ТЕГУ", "БЕЗ ВХОДА В АККАУНТ", "ЛУЧШИЕ ЦЕНЫ"])),
+    ("hub_services.jpg", ("arctic_cyan", "fintech", "ai_wave", "ПОДПИСКИ", "И СЕРВИСЫ", "TELEGRAM  •  NITRO  •  AI  •  EXITLAG  •  БАНКИ", "BOMBYCH STORE  •  DIGITAL SERVICES", ["ДЛЯ АККАУНТОВ РФ", "МОМЕНТАЛЬНО", "ГАРАНТИЯ СРОКА"])),
+    ("fortnite.jpg", ("cyber_purple", "mythic", "vbucks", "FORTNITE", "МАГАЗИН", "В-БАКСЫ  •  ПОДАРКИ  •  ОТРЯД И НАБОРЫ", "BOMBYCH STORE  •  FORTNITE HUB", ["ОФИЦИАЛЬНО XBOX", "СКИНЫ ПОДАРКОМ", "FORTNITE CREW"])),
+    ("profile.jpg", ("indigo_nitro", "fintech", "shield_user", "ЛИЧНЫЙ", "КАБИНЕТ", "СТАТИСТИКА ПОКУПОК, БАЛАНС И СТАТУС", "BOMBYCH STORE  •  USER PROFILE", ["ИСТОРИЯ ЗАКАЗОВ", "БОНУСНЫЙ БАЛАНС", "VIP ПРИВИЛЕГИИ"])),
+    ("referral.jpg", ("emerald_matrix", "fintech", "trophy_25", "РЕФЕРАЛЬНАЯ", f"ПРОГРАММА {REF_PERCENT}%", "ПРИГЛАШАЙ ДРУЗЕЙ И ЗАРАБАТЫВАЙ С ПОКУПОК", "BOMBYCH STORE  •  PARTNER PROGRAM", [f"{REF_PERCENT}% С КАЖДОГО ЗАКАЗА", "НАЧИСЛЕНИЕ СРАЗУ", "БЕЗ ОГРАНИЧЕНИЙ"])),
+    ("info.jpg", ("cyber_purple", "fintech", "info_shield", "О МАГАЗИНЕ", "И ГАРАНТИЯХ", "БЕЗОПАСНОСТЬ, ГРАФИК РАБОТЫ И ДОКУМЕНТЫ", "BOMBYCH STORE  •  INFORMATION", ["РАБОТАЕМ 05:00–22:00", "КОНФИДЕНЦИАЛЬНОСТЬ", "100% ГАРАНТИЯ"])),
+    ("rules.jpg", ("indigo_nitro", "fintech", "legal_scales", "ПРАВИЛА", "МАГАЗИНА", "УСЛОВИЯ ОФОРМЛЕНИЯ И ВЫДАЧИ ЗАКАЗОВ", "BOMBYCH STORE  •  STORE RULES", ["ЧЕСТНЫЕ СДЕЛКИ", "ПРОВЕРКА ЧЕКОВ", "ЗАЩИТА КЛИЕНТА"])),
+    ("xbox.jpg", ("emerald_matrix", "cyber", "gamepad", "ПРИВЯЗКА", "XBOX К EPIC", "ПОШАГОВАЯ ИНСТРУКЦИЯ ЗА 2 МИНУТЫ", "BOMBYCH STORE  •  XBOX GUIDE", ["РЕГИОН РОССИЯ 18+", "EPIC CONNECTIONS", "ПРОСТАЯ НАСТРОЙКА"])),
+    ("support.jpg", ("royal_azure", "fintech", "headset", "СЛУЖБА", "ПОДДЕРЖКИ", "ПОМОЩЬ ПО ЗАКАЗАМ И КОНСУЛЬТАЦИИ", "BOMBYCH STORE  •  SUPPORT DESK", ["ОТВЕТ 05:00–22:00 МСК", "ПОМОЩЬ С ОПЛАТОЙ", "ЖИВОЙ ОПЕРАТОР"])),
+    ("terms.jpg", ("indigo_nitro", "fintech", "doc_seal", "ПОЛЬЗОВАТЕЛЬСКОЕ", "СОГЛАШЕНИЕ", "ОФИЦИАЛЬНАЯ ПУБЛИЧНАЯ ОФЕРТА СЕРВИСА", "BOMBYCH STORE  •  LEGAL TERMS", ["АКТУАЛЬНАЯ РЕДАКЦИЯ", "ПРОЗРАЧНЫЕ УСЛОВИЯ", "ЗАЩИТА ПОКУПОК"])),
+    ("privacy.jpg", ("arctic_cyan", "fintech", "doc_seal", "ПОЛИТИКА", "КОНФИДЕНЦИАЛЬНОСТИ", "ЗАЩИТА И БЕЗОПАСНОСТЬ ПЕРСОНАЛЬНЫХ ДАННЫХ", "BOMBYCH STORE  •  PRIVACY POLICY", ["БЕЗ ТРЕТЬИХ ЛИЦ", "ЗАЩИТА ДАННЫХ", "УДАЛЕНИЕ ДОСТУПОВ"])),
 ]
 
 TERMS_SECTIONS = [
     ("1. Общие положения", [
         "1.1. Настоящее Пользовательское соглашение регулирует отношения между администрацией Telegram-бота Bombych Store (Сервис) и Пользователем.",
         "1.2. Нажимая «Принимаю условия» и используя Сервис, Пользователь подтверждает полное согласие со всеми условиями Соглашения.",
-        "1.3. Пользователь подтверждает достижение 18 лет либо наличие согласия законных представителей на покупки в Сервисе."
+        "1.3. Пользователь подтверждает достижение 18 лет либо наличие согласия законных представителей на покупки в Сервисе.",
     ]),
     ("2. Предмет соглашения", [
         "2.1. Сервис оказывает услуги по приобретению и зачислению цифровых товаров: игровой валюты, наборов, ключей активации и подписок.",
-        "2.2. Сервис является независимой площадкой и не аффилирован с Epic Games, Supercell, Valve, Telegram, Discord, Roblox, miHoYo и иными правообладателями."
+        "2.2. Сервис является независимой площадкой и не аффилирован с Epic Games, Supercell, Valve, Telegram, Discord, Roblox, HoYoverse и иными правообладателями.",
     ]),
     ("3. Оформление и оплата заказов", [
         "3.1. Актуальные цены указаны в каталоге. Для оплаченных заказов цена фиксируется на момент оплаты.",
         "3.2. Оплата производится по реквизитам из счёта. После перевода Пользователь прикрепляет скриншот или файл чека в бот.",
-        "3.3. Заказ принимается в работу после проверки администратором фактического поступления оплаты."
+        "3.3. Заказ принимается в работу после проверки администратором фактического поступления оплаты.",
     ]),
     ("4. Сроки выдачи и возврат", [
         "4.1. Приём заявок ведётся 24/7. Выдача цифровых товаров выполняется ежедневно с 05:00 до 22:00 (МСК).",
         "4.2. Цифровые товары, ключи, подписки и внутриигровые зачисления надлежащего качества после передачи или активации возврату не подлежат.",
-        "4.3. При невозможности выполнить оплаченный заказ по вине Сервиса осуществляется полный возврат средств."
+        "4.3. При невозможности выполнить оплаченный заказ по вине Сервиса осуществляется полный возврат средств.",
     ]),
     ("5. Ответственность и ограничения", [
         "5.1. Пользователь отвечает за точность переданных данных (ID, UID, @username, регион, привязка Xbox / Supercell ID).",
         "5.2. При указании ошибочных реквизитов, повлекших зачисление на иной аккаунт, услуга считается оказанной и возврату не подлежит.",
-        "5.3. Запрещены поддельные чеки, спам, попытки взлома и оскорбления поддержки. При нарушении доступ блокируется."
+        "5.3. Запрещены поддельные чеки, спам, попытки взлома и оскорбления поддержки. При нарушении доступ блокируется.",
     ]),
     ("6. Заключительные положения", [
         "6.1. Администрация вправе обновлять Соглашение. Актуальная версия всегда доступна в боте.",
-        f"6.2. По всем вопросам обращайтесь к нам в поддержку Telegram: {SUPPORT_USERNAME}."
+        f"6.2. По всем вопросам обращайтесь к нам в поддержку Telegram: {SUPPORT_USERNAME}.",
     ]),
 ]
 
@@ -238,44 +490,84 @@ PRIVACY_SECTIONS = [
     ("1. Общие положения", [
         "1.1. Политика конфиденциальности определяет порядок сбора, хранения, обработки и защиты данных пользователей Bombych Store.",
         "1.2. Обработка данных ведётся с соблюдением базовых принципов ФЗ № 152-ФЗ «О персональных данных».",
-        "1.3. Нажимая кнопку согласия при первом запуске, Пользователь принимает условия Политики."
+        "1.3. Нажимая кнопку согласия при первом запуске, Пользователь принимает условия Политики.",
     ]),
     ("2. Состав собираемых данных", [
         "• Данные Telegram: Telegram ID, @username, отображаемое имя и дата первого обращения.",
         "• Данные заказов: выбранные товары, суммы, способ оплаты, статусы, чеки и комментарии.",
-        "• Данные для зачисления: игровой ID, UID, тег, почта или временные данные доступа, переданные для выполнения заказа."
+        "• Данные для зачисления: игровой ID, UID, тег, почта или временные данные доступа, переданные для выполнения заказа.",
     ]),
     ("3. Цели обработки", [
         "• Идентификация Пользователя, работа личного кабинета, реферальной программы и истории покупок.",
         "• Проверка оплаты, выполнение заказов и оказание технической поддержки.",
-        "• Уведомления о статусах заказов, бонусах и важных новостях Сервиса."
+        "• Уведомления о статусах заказов, бонусах и важных новостях Сервиса.",
     ]),
     ("4. Хранение и защита данных", [
         "4.1. Технические данные и история заказов хранятся в защищённой базе данных с ограниченным доступом.",
         "4.2. Данные доступа к игровым аккаунтам используются однократно для зачисления товара и удаляются сразу после выдачи.",
-        "4.3. Администрация принимает необходимые меры для защиты данных от утечки и несанкционированного доступа."
+        "4.3. Администрация принимает необходимые меры для защиты данных от утечки и несанкционированного доступа.",
     ]),
     ("5. Нераспространение и передача третьим лицам", [
         "5.1. Личные данные строго конфиденциальны: они не продаются, не публикуются и не распространяются среди третьих лиц.",
-        "5.2. Передача допускается только если это необходимо для проведения платежа/зачисления либо по законному запросу госорганов."
+        "5.2. Передача допускается только если это необходимо для проведения платежа/зачисления либо по законному запросу госорганов.",
     ]),
     ("6. Права пользователя и удаление данных", [
         "6.1. Пользователь вправе запросить свои данные, их исправление, отказ от рассылок или полное удаление профиля.",
-        f"6.2. Для удаления данных и по вопросам конфиденциальности напишите нам в поддержку: {SUPPORT_USERNAME}."
+        f"6.2. Для удаления данных и по вопросам конфиденциальности напишите нам в поддержку: {SUPPORT_USERNAME}.",
     ]),
 ]
 
 
-# ================= ГЕНЕРАТОР АТМОСФЕРНЫХ БАННЕРОВ И PDF =================
-THEME_PALETTES = {
-    "purple_forest": {"bg": (5, 7, 22), "glow": (115, 38, 255), "corner_left": (15, 195, 255), "corner_right": (185, 35, 245), "star": (245, 220, 255), "text_top": (195, 65, 255), "text_bot": (105, 20, 225), "stroke": (35, 8, 75), "spark": (125, 235, 255), "tint_mode": "purple"},
-    "gta6_sunset": {"bg": (18, 6, 28), "glow": (255, 55, 165), "corner_left": (255, 145, 40), "corner_right": (145, 50, 255), "star": (255, 225, 195), "text_top": (255, 220, 120), "text_bot": (255, 65, 175), "stroke": (48, 10, 58), "spark": (255, 200, 140), "tint_mode": "purple"},
-    "violet_neon": {"bg": (10, 5, 28), "glow": (165, 45, 255), "corner_left": (235, 45, 210), "corner_right": (70, 125, 255), "star": (250, 225, 255), "text_top": (230, 80, 255), "text_bot": (120, 35, 235), "stroke": (42, 10, 80), "spark": (255, 165, 255), "tint_mode": "purple"},
-    "blue_royal": {"bg": (4, 10, 28), "glow": (40, 130, 255), "corner_left": (0, 215, 255), "corner_right": (110, 65, 255), "star": (225, 242, 255), "text_top": (135, 225, 255), "text_bot": (40, 110, 245), "stroke": (12, 30, 75), "spark": (160, 235, 255), "tint_mode": "cyan"},
-    "cyan_night": {"bg": (3, 14, 24), "glow": (15, 185, 245), "corner_left": (0, 245, 220), "corner_right": (85, 95, 255), "star": (215, 252, 255), "text_top": (115, 248, 255), "text_bot": (25, 145, 235), "stroke": (10, 42, 68), "spark": (150, 255, 245), "tint_mode": "cyan"},
-    "red_forest": {"bg": (20, 4, 9), "glow": (235, 25, 55), "corner_left": (255, 95, 25), "corner_right": (200, 15, 95), "star": (255, 185, 195), "text_top": (255, 65, 105), "text_bot": (175, 12, 48), "stroke": (55, 6, 18), "spark": (255, 175, 100), "tint_mode": "red"},
-    "gold_forest": {"bg": (18, 12, 5), "glow": (245, 165, 25), "corner_left": (255, 210, 60), "corner_right": (220, 85, 25), "star": (255, 242, 195), "text_top": (255, 225, 95), "text_bot": (215, 115, 15), "stroke": (58, 32, 5), "spark": (255, 235, 145), "tint_mode": "gold"},
-    "emerald_forest": {"bg": (4, 18, 14), "glow": (25, 215, 120), "corner_left": (20, 240, 195), "corner_right": (95, 225, 60), "star": (220, 255, 235), "text_top": (105, 255, 170), "text_bot": (15, 165, 90), "stroke": (8, 52, 32), "spark": (165, 255, 210), "tint_mode": "emerald"},
+# ================= ДВИЖОК ДЕТАЛИЗИРОВАННЫХ 16:9 БАННЕРОВ (2x SUPERSAMPLING) =================
+PALETTES = {
+    "cyber_purple": {
+        "bg_top": (7, 5, 20), "bg_bot": (17, 8, 40),
+        "primary": (168, 65, 255), "secondary": (0, 218, 255), "accent": (235, 130, 255),
+        "text_top": (255, 252, 255), "text_mid": (222, 162, 255), "text_bot": (132, 48, 245),
+        "extrude": (34, 10, 74), "rim": (205, 240, 255),
+    },
+    "vice_sunset": {
+        "bg_top": (14, 5, 28), "bg_bot": (40, 10, 38),
+        "primary": (255, 58, 155), "secondary": (255, 172, 42), "accent": (255, 222, 118),
+        "text_top": (255, 253, 240), "text_mid": (255, 186, 108), "text_bot": (255, 52, 145),
+        "extrude": (58, 10, 48), "rim": (255, 238, 185),
+    },
+    "royal_azure": {
+        "bg_top": (4, 10, 26), "bg_bot": (8, 25, 54),
+        "primary": (38, 150, 255), "secondary": (0, 240, 255), "accent": (145, 218, 255),
+        "text_top": (250, 254, 255), "text_mid": (156, 226, 255), "text_bot": (35, 125, 250),
+        "extrude": (10, 32, 78), "rim": (205, 248, 255),
+    },
+    "crimson_strike": {
+        "bg_top": (18, 5, 10), "bg_bot": (40, 8, 16),
+        "primary": (255, 42, 75), "secondary": (255, 140, 32), "accent": (255, 182, 120),
+        "text_top": (255, 250, 248), "text_mid": (255, 152, 155), "text_bot": (225, 28, 65),
+        "extrude": (64, 8, 22), "rim": (255, 220, 195),
+    },
+    "solar_gold": {
+        "bg_top": (16, 11, 5), "bg_bot": (38, 23, 8),
+        "primary": (255, 182, 28), "secondary": (255, 98, 28), "accent": (255, 235, 130),
+        "text_top": (255, 254, 242), "text_mid": (255, 220, 115), "text_bot": (228, 125, 18),
+        "extrude": (62, 30, 6), "rim": (255, 246, 200),
+    },
+    "emerald_matrix": {
+        "bg_top": (4, 16, 14), "bg_bot": (8, 36, 29),
+        "primary": (22, 232, 142), "secondary": (0, 215, 238), "accent": (145, 255, 202),
+        "text_top": (248, 255, 252), "text_mid": (150, 255, 204), "text_bot": (16, 185, 108),
+        "extrude": (8, 54, 34), "rim": (205, 255, 232),
+    },
+    "arctic_cyan": {
+        "bg_top": (4, 13, 24), "bg_bot": (8, 30, 48),
+        "primary": (0, 218, 245), "secondary": (118, 98, 255), "accent": (162, 250, 255),
+        "text_top": (250, 255, 255), "text_mid": (160, 245, 255), "text_bot": (18, 158, 228),
+        "extrude": (8, 42, 68), "rim": (215, 255, 255),
+    },
+    "indigo_nitro": {
+        "bg_top": (9, 7, 26), "bg_bot": (24, 12, 52),
+        "primary": (132, 90, 255), "secondary": (255, 75, 208), "accent": (202, 172, 255),
+        "text_top": (252, 250, 255), "text_mid": (210, 176, 255), "text_bot": (112, 68, 248),
+        "extrude": (28, 14, 72), "rim": (246, 202, 255),
+    },
 }
 
 
@@ -293,21 +585,6 @@ def cleanup_old_files():
                         os.remove(dbf)
                     except OSError:
                         pass
-
-
-def _find_user_file(filenames: list) -> str | None:
-    home = os.path.expanduser("~")
-    for d in (os.path.join(BASE_DIR, "img"), os.path.join(BASE_DIR, "images"), BASE_DIR, os.path.join(home, "Downloads"), os.path.join(home, "Desktop")):
-        if not os.path.isdir(d):
-            continue
-        try:
-            emap = {e.lower(): e for e in os.listdir(d)}
-        except OSError:
-            continue
-        for t in [fn.lower() for fn in filenames]:
-            if t in emap and os.path.isfile(os.path.join(d, emap[t])):
-                return os.path.join(d, emap[t])
-    return None
 
 
 def _file_md5(path: str) -> str:
@@ -341,63 +618,66 @@ def _download_font(urls: list[str], dest: str) -> str | None:
     return None
 
 
-def _resolve_font_path() -> str | None:
-    global _RESOLVED_FONT_PATH, _FONT_SEARCHED
-    if _FONT_SEARCHED:
-        return _RESOLVED_FONT_PATH
-    _FONT_SEARCHED = True
-    for d in (os.path.join(BASE_DIR, "img"), os.path.join(BASE_DIR, "images"), BASE_DIR):
-        if not os.path.isdir(d):
-            continue
-        files = os.listdir(d)
-        fmap = {f.lower(): f for f in files}
-        for pref in ("impact.ttf", "arialbd.ttf", "font.ttf"):
-            if pref in fmap:
-                p = os.path.join(d, fmap[pref])
-                try:
-                    ImageFont.truetype(p, 48)
-                    _RESOLVED_FONT_PATH = p
-                    return p
-                except Exception:
-                    pass
-        for f in files:
-            if f.lower().endswith((".ttf", ".otf")):
-                p = os.path.join(d, f)
-                try:
-                    ImageFont.truetype(p, 48)
-                    _RESOLVED_FONT_PATH = p
-                    return p
-                except Exception:
-                    pass
-    for p in ("C:\\Windows\\Fonts\\impact.ttf", "C:\\Windows\\Fonts\\arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"):
+def _init_banner_fonts():
+    global _RESOLVED_HEAVY_FONT, _RESOLVED_COND_FONT, _FONTS_INITIALIZED
+    if _FONTS_INITIALIZED:
+        return
+    _FONTS_INITIALIZED = True
+
+    heavy_cands = [
+        "C:\\Windows\\Fonts\\segoeuib.ttf",
+        "C:\\Windows\\Fonts\\arialbd.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        os.path.join(IMG_DIR, "_banner_heavy.ttf"),
+    ]
+    for p in heavy_cands:
         if os.path.exists(p):
             try:
                 ImageFont.truetype(p, 48)
-                _RESOLVED_FONT_PATH = p
-                return p
+                _RESOLVED_HEAVY_FONT = p
+                break
             except Exception:
                 pass
-    _RESOLVED_FONT_PATH = _download_font(["https://raw.githubusercontent.com/google/fonts/main/ofl/ptsans/PTSans-Bold.ttf"], os.path.join(IMG_DIR, "_banner_bold.ttf"))
-    return _RESOLVED_FONT_PATH
+    if not _RESOLVED_HEAVY_FONT:
+        _RESOLVED_HEAVY_FONT = _download_font(
+            [
+                "https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/static/Montserrat-ExtraBold.ttf",
+                "https://raw.githubusercontent.com/google/fonts/main/ofl/ptsans/PTSans-Bold.ttf",
+            ],
+            os.path.join(IMG_DIR, "_banner_heavy.ttf"),
+        )
+
+    cond_cands = [
+        "C:\\Windows\\Fonts\\bahnschrift.ttf",
+        _RESOLVED_HEAVY_FONT,
+    ]
+    for p in cond_cands:
+        if p and os.path.exists(p):
+            try:
+                ImageFont.truetype(p, 36)
+                _RESOLVED_COND_FONT = p
+                break
+            except Exception:
+                pass
 
 
-def _resolve_doc_fonts() -> tuple[str | None, str | None]:
-    reg = next((p for p in (os.path.join(IMG_DIR, "_doc_regular.ttf"), "C:\\Windows\\Fonts\\arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf") if os.path.exists(p)), None)
-    bold = next((p for p in (os.path.join(IMG_DIR, "_doc_bold.ttf"), "C:\\Windows\\Fonts\\arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if os.path.exists(p)), None)
-    if not reg:
-        reg = _download_font(["https://raw.githubusercontent.com/google/fonts/main/ofl/ptsans/PTSans-Regular.ttf", "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/ptsans/PTSans-Regular.ttf"], os.path.join(IMG_DIR, "_doc_regular.ttf"))
-    if not bold:
-        bold = _download_font(["https://raw.githubusercontent.com/google/fonts/main/ofl/ptsans/PTSans-Bold.ttf", "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/ptsans/PTSans-Bold.ttf"], os.path.join(IMG_DIR, "_doc_bold.ttf")) or reg
-    if not reg:
-        reg = bold = _resolve_font_path()
-    return reg, bold
+def _load_banner_font(size: int, style: str = "heavy"):
+    _init_banner_fonts()
+    key = (style, size)
+    if key in _FONT_CACHE:
+        return _FONT_CACHE[key]
 
-
-def _load_bold_font(size: int):
-    fp = _resolve_font_path()
-    if fp:
+    fp = _RESOLVED_COND_FONT if style == "cond" else _RESOLVED_HEAVY_FONT
+    if fp and os.path.exists(fp):
         try:
-            return ImageFont.truetype(fp, size)
+            f = ImageFont.truetype(fp, size)
+            if "bahnschrift" in fp.lower():
+                try:
+                    f.set_variation_by_axes([700, 88 if style == "cond" else 100])
+                except Exception:
+                    pass
+            _FONT_CACHE[key] = f
+            return f
         except Exception:
             pass
     try:
@@ -406,16 +686,29 @@ def _load_bold_font(size: int):
         return ImageFont.load_default()
 
 
-def _fit_font(draw, text: str, max_w: int, start_sz: int, min_sz: int = 34):
-    sz = start_sz
-    while sz >= min_sz:
-        f = _load_bold_font(sz)
-        bb = draw.textbbox((0, 0), text, font=f)
-        if (bb[2] - bb[0]) <= max_w:
-            return f, bb
-        sz -= 4
-    f = _load_bold_font(min_sz)
-    return f, draw.textbbox((0, 0), text, font=f)
+def _resolve_doc_fonts() -> tuple[str | None, str | None]:
+    reg = next(
+        (p for p in (os.path.join(IMG_DIR, "_doc_regular.ttf"), "C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf") if os.path.exists(p)),
+        None,
+    )
+    bold = next(
+        (p for p in (os.path.join(IMG_DIR, "_doc_bold.ttf"), "C:\\Windows\\Fonts\\segoeuib.ttf", "C:\\Windows\\Fonts\\arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if os.path.exists(p)),
+        None,
+    )
+    if not reg:
+        reg = _download_font(
+            ["https://raw.githubusercontent.com/google/fonts/main/ofl/ptsans/PTSans-Regular.ttf", "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/ptsans/PTSans-Regular.ttf"],
+            os.path.join(IMG_DIR, "_doc_regular.ttf"),
+        )
+    if not bold:
+        bold = _download_font(
+            ["https://raw.githubusercontent.com/google/fonts/main/ofl/ptsans/PTSans-Bold.ttf", "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/ptsans/PTSans-Bold.ttf"],
+            os.path.join(IMG_DIR, "_doc_bold.ttf"),
+        ) or reg
+    if not reg:
+        _init_banner_fonts()
+        reg = bold = _RESOLVED_HEAVY_FONT
+    return reg, bold
 
 
 def _wrap_text(draw, text: str, font, max_w: int) -> list[str]:
@@ -433,47 +726,738 @@ def _wrap_text(draw, text: str, font, max_w: int) -> list[str]:
     return lines
 
 
+def _add_radial_glow(canvas: Image.Image, cx: int, cy: int, rx: int, ry: int, color: tuple, opacity: float):
+    if rx <= 0 or ry <= 0 or opacity <= 0:
+        return
+    grad = Image.radial_gradient("L").point(lambda p: int(max(0.0, 1.0 - (p / 255.0)) ** 1.75 * 255 * opacity))
+    grad = grad.resize((rx * 2, ry * 2), Image.Resampling.BILINEAR)
+    glow = Image.new("RGBA", (rx * 2, ry * 2), (*color, 0))
+    glow.putalpha(grad)
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    layer.paste(glow, (cx - rx, cy - ry), glow)
+    canvas.alpha_composite(layer)
+
+
+def _draw_god_rays(canvas: Image.Image, pal: dict, rng: random.Random):
+    w, h = canvas.size
+    rays = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    rd = ImageDraw.Draw(rays)
+    for side in (-1, 1):
+        ox, oy = w // 2 + side * int(w * 0.44), -120
+        col = pal["secondary"] if side == -1 else pal["primary"]
+        for i in range(5):
+            ang = math.radians(90 + side * (18 + i * 8.5 + rng.uniform(-1.5, 1.5)))
+            spread = math.radians(3.4 + (i % 2) * 1.8)
+            dist = int(h * 1.5)
+            x1, y1 = ox + int(math.cos(ang - spread) * dist), oy + int(math.sin(ang - spread) * dist)
+            x2, y2 = ox + int(math.cos(ang + spread) * dist), oy + int(math.sin(ang + spread) * dist)
+            rd.polygon([(ox, oy), (x1, y1), (x2, y2)], fill=(*col, 28 - i * 4))
+    canvas.alpha_composite(rays.filter(ImageFilter.GaussianBlur(34)))
+
+
+def _draw_crystal_spire(d: ImageDraw.ImageDraw, bx: int, by: int, w_sp: int, h_sp: int, tilt: int, c_light: tuple, c_dark: tuple, c_rim: tuple):
+    tip_x, tip_y = bx + tilt, by - h_sp
+    mid_x = bx + tilt // 3
+    d.polygon([(bx - w_sp, by), (tip_x, tip_y), (mid_x, by)], fill=(*c_light, 225))
+    d.polygon([(mid_x, by), (tip_x, tip_y), (bx + w_sp, by)], fill=(*c_dark, 238))
+    d.line([(bx - w_sp, by), (tip_x, tip_y), (bx + w_sp, by)], fill=(*c_rim, 190), width=3)
+    d.line([(mid_x, by), (tip_x, tip_y)], fill=(255, 255, 255, 170), width=2)
+
+
+def _draw_scene_mythic(canvas: Image.Image, pal: dict, rng: random.Random):
+    w, h = canvas.size
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+
+    stars = []
+    for _ in range(145):
+        sx, sy = rng.randint(40, w - 40), rng.randint(40, int(h * 0.76))
+        sr = rng.choice([2, 2, 3, 3, 4, 6])
+        d.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=(255, 255, 255, rng.randint(85, 225)))
+        if sr >= 5:
+            d.line([(sx - 18, sy), (sx + 18, sy)], fill=(*pal["accent"], 165), width=2)
+            d.line([(sx, sy - 18), (sx, sy + 18)], fill=(*pal["accent"], 165), width=2)
+            stars.append((sx, sy))
+    for i in range(min(10, len(stars) - 1)):
+        x1, y1 = stars[i]
+        x2, y2 = stars[i + 1]
+        if math.hypot(x2 - x1, y2 - y1) < 580:
+            d.line([(x1, y1), (x2, y2)], fill=(*pal["secondary"], 45), width=2)
+
+    cx, cy = w // 2, 395
+    for r, w_line, al, col in [(345, 2, 55, pal["secondary"]), (305, 3, 85, pal["primary"]), (262, 4, 110, pal["accent"])]:
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(*col, al), width=w_line)
+    for deg in range(0, 360, 10):
+        rad = math.radians(deg)
+        r_in = 294 if deg % 30 == 0 else 300
+        r_out = 318 if deg % 30 == 0 else 310
+        d.line(
+            [(cx + int(math.cos(rad) * r_in), cy + int(math.sin(rad) * r_in)),
+             (cx + int(math.cos(rad) * r_out), cy + int(math.sin(rad) * r_out))],
+            fill=(*pal["accent"], 120 if deg % 30 == 0 else 50),
+            width=3 if deg % 30 == 0 else 2,
+        )
+
+    for plane in range(3):
+        pts = [(0, h)]
+        base_y = int(h * (0.71 + plane * 0.075))
+        steps = 20
+        for s in range(steps + 1):
+            px = int(w * s / steps)
+            center_dip = math.exp(-(((px - w / 2) / (w * 0.32)) ** 2))
+            ridge = rng.randint(-105, 70) * (1.0 - 0.72 * center_dip)
+            py = int(base_y + center_dip * (180 - plane * 35) + ridge)
+            pts.append((px, py))
+        pts.append((w, h))
+
+        rim_col = pal["secondary"] if plane == 0 else (pal["primary"] if plane == 1 else pal["accent"])
+        fill_col = (
+            max(4, int(pal["bg_bot"][0] * (1.15 - plane * 0.25))),
+            max(4, int(pal["bg_bot"][1] * (1.15 - plane * 0.25))),
+            max(10, int(pal["bg_bot"][2] * (1.20 - plane * 0.26))),
+            232 + plane * 8,
+        )
+        mist = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        ImageDraw.Draw(mist).line(pts[1:-1], fill=(*rim_col, 145 - plane * 28), width=18 - plane * 3)
+        canvas.alpha_composite(mist.filter(ImageFilter.GaussianBlur(16)))
+
+        poly_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        pd = ImageDraw.Draw(poly_layer)
+        pd.polygon(pts, fill=fill_col)
+        pd.line(pts[1:-1], fill=(*rim_col, 150 - plane * 30), width=4 - plane)
+        canvas.alpha_composite(poly_layer)
+
+    crys = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(crys)
+    c_dark = tuple(max(8, v // 2) for v in pal["primary"])
+    for bx, by, ws, hs, tilt in [
+        (215, h + 12, 54, 345, 36), (305, h + 12, 42, 240, 48), (145, h + 12, 40, 215, 16),
+        (w - 215, h + 12, 54, 345, -36), (w - 305, h + 12, 42, 240, -48), (w - 145, h + 12, 40, 215, -16),
+    ]:
+        _add_radial_glow(canvas, bx + tilt // 2, by - hs // 2, 160, 190, pal["secondary"] if bx < w // 2 else pal["primary"], 0.24)
+        _draw_crystal_spire(cd, bx, by, ws, hs, tilt, pal["secondary"] if bx < w // 2 else pal["primary"], c_dark, pal["accent"])
+
+    for fx, fy, fs in [(285, 455, 24), (205, 645, 17), (w - 285, 475, 24), (w - 215, 665, 17)]:
+        pts = [(fx, fy - fs * 2), (fx + fs, fy), (fx, fy + fs * 2), (fx - fs, fy)]
+        cd.polygon(pts, fill=(*pal["accent"], 185), outline=(255, 255, 255, 210), width=2)
+
+    canvas.alpha_composite(layer)
+    canvas.alpha_composite(crys)
+
+
+def _draw_scene_cyber_arena(canvas: Image.Image, pal: dict, rng: random.Random):
+    w, h = canvas.size
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+
+    horizon_y, vp_x = int(h * 0.68), w // 2
+    grid = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(grid)
+    for i in range(-15, 16):
+        bx = vp_x + i * 235
+        gd.line([(vp_x + i * 26, horizon_y), (bx, h)], fill=(*pal["primary"], max(20, 105 - abs(i) * 5)), width=2)
+    for step in range(1, 13):
+        t = (step / 12) ** 2.05
+        gy = horizon_y + int((h - horizon_y) * t)
+        gd.line([(0, gy), (w, gy)], fill=(*pal["secondary"], int(28 + 92 * t)), width=2 if step < 9 else 3)
+
+    _add_radial_glow(canvas, vp_x, horizon_y, int(w * 0.58), 95, pal["primary"], 0.45)
+    gd.line([(120, horizon_y), (w - 120, horizon_y)], fill=(*pal["accent"], 195), width=4)
+    canvas.alpha_composite(grid)
+
+    cx, cy = w // 2, 395
+    for r, start_a, end_a, col in [
+        (350, -50, 50, pal["secondary"]), (350, 130, 230, pal["secondary"]),
+        (305, -75, 75, pal["primary"]), (305, 105, 255, pal["primary"]),
+        (260, 0, 360, pal["accent"]),
+    ]:
+        d.arc([cx - r, cy - r, cx + r, cy + r], start=start_a, end=end_a, fill=(*col, 95), width=4)
+
+    for side in (-1, 1):
+        px, py = (135 if side == -1 else w - 415), 255
+        d.rounded_rectangle([px, py, px + 280, py + 250], radius=22, fill=(10, 10, 24, 145), outline=(*pal["secondary"], 105), width=2)
+        for b_i in range(6):
+            bw_bar = rng.randint(90, 220)
+            by_bar = py + 34 + b_i * 34
+            bx0 = px + 28 if side == -1 else px + 252 - bw_bar
+            b_col = pal["accent"] if b_i % 3 == 0 else pal["primary"]
+            d.rounded_rectangle([bx0, by_bar, bx0 + bw_bar, by_bar + 14], radius=7, fill=(*b_col, 135))
+        ch_x = 265 if side == -1 else w - 265
+        for k in range(3):
+            ox = ch_x - side * k * 44
+            d.line([(ox, 565), (ox - side * 34, 610), (ox, 655)], fill=(*pal["accent"], 135 - k * 35), width=5)
+
+    for _ in range(32):
+        sx, sy = rng.randint(80, w - 80), rng.randint(80, h - 180)
+        if abs(sx - w // 2) < 540 and 180 < sy < 1120:
+            continue
+        ln = rng.randint(55, 150)
+        col = pal["accent"] if rng.random() > 0.5 else pal["secondary"]
+        d.line([(sx, sy), (sx + ln, sy - ln // 3)], fill=(*col, rng.randint(60, 150)), width=3)
+
+    canvas.alpha_composite(layer)
+
+
+def _draw_scene_vice(canvas: Image.Image, pal: dict, rng: random.Random):
+    w, h = canvas.size
+    horizon_y, cx = int(h * 0.67), w // 2
+
+    sun_r, sun_cy = 345, 420
+    sun = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sun)
+    for dy in range(-sun_r, sun_r):
+        t = (dy + sun_r) / (2 * sun_r)
+        if t > 0.50 and int((t - 0.50) * 36) % 2 == 1:
+            continue
+        half_w = int(math.sqrt(max(0, sun_r * sun_r - dy * dy)))
+        g = int(235 * (1 - t) + 42 * t)
+        b = int(95 * (1 - t) + 168 * t)
+        sd.line([(cx - half_w, sun_cy + dy), (cx + half_w, sun_cy + dy)], fill=(255, g, b, int(205 * (1 - 0.32 * t))))
+    canvas.alpha_composite(sun.filter(ImageFilter.GaussianBlur(1.5)))
+
+    sky = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    skd = ImageDraw.Draw(sky)
+    bx = 36
+    while bx < w - 50:
+        bw = rng.randint(62, 130)
+        bh = rng.randint(45, 105) if abs((bx + bw // 2) - cx) < 540 else rng.randint(170, 450)
+        top_y = horizon_y - bh
+        skd.rectangle([bx, top_y, bx + bw, horizon_y], fill=(14, 6, 26, 240), outline=(*pal["primary"], 105), width=2)
+        for wy in range(top_y + 18, horizon_y - 16, 22):
+            for wx in range(bx + 12, bx + bw - 14, 18):
+                if rng.random() < 0.46:
+                    wcol = pal["accent"] if rng.random() < 0.6 else pal["secondary"]
+                    skd.rectangle([wx, wy, wx + 8, wy + 10], fill=(*wcol, 165))
+        bx += bw + rng.randint(6, 18)
+
+    for i in range(-13, 14):
+        skd.line([(cx + i * 30, horizon_y), (cx + i * 245, h)], fill=(*pal["primary"], 88), width=2)
+    for step in range(1, 11):
+        t = (step / 10) ** 2.0
+        gy = horizon_y + int((h - horizon_y) * t)
+        skd.line([(0, gy), (w, gy)], fill=(*pal["secondary"], int(32 + 90 * t)), width=2)
+    skd.line([(0, horizon_y), (w, horizon_y)], fill=(*pal["accent"], 215), width=4)
+
+    for side in (-1, 1):
+        px, py = (185 if side == -1 else w - 185), h
+        top_x, top_y = px - side * 85, int(h * 0.28)
+        pts_trunk = [
+            (int(px + (top_x - px) * (s / 15) - side * math.sin((s / 15) * math.pi) * 42), int(py + (top_y - py) * (s / 15)))
+            for s in range(16)
+        ]
+        skd.line([(x - side * 5, y) for x, y in pts_trunk], fill=(*pal["secondary"], 135), width=20)
+        skd.line(pts_trunk, fill=(10, 4, 20, 248), width=22)
+        for f_ang in (-158, -128, -96, -58, -26, 8, 40):
+            rad = math.radians(f_ang if side == -1 else (180 - f_ang))
+            flen = rng.randint(165, 250)
+            fx, fy = top_x + int(math.cos(rad) * flen), top_y + int(math.sin(rad) * flen) + 42
+            mx, my = (top_x + fx) // 2, (top_y + fy) // 2 - 44
+            skd.line([(top_x, top_y - 2), (mx, my - 2), (fx, fy - 2)], fill=(*pal["primary"], 95), width=9)
+            skd.line([(top_x, top_y), (mx, my), (fx, fy)], fill=(10, 4, 20, 248), width=9)
+            for lf in range(1, 10):
+                lt = lf / 10
+                lx = int(top_x * (1 - lt) ** 2 + 2 * mx * (1 - lt) * lt + fx * lt ** 2)
+                ly = int(top_y * (1 - lt) ** 2 + 2 * my * (1 - lt) * lt + fy * lt ** 2)
+                skd.line([(lx, ly), (lx + rng.randint(-12, 12), ly + 38)], fill=(12, 5, 22, 235), width=4)
+
+    canvas.alpha_composite(sky)
+
+
+def _draw_scene_fintech(canvas: Image.Image, pal: dict, rng: random.Random):
+    w, h = canvas.size
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+
+    for gx in range(90, w - 60, 64):
+        for gy in range(80, h - 60, 64):
+            dist = math.hypot(gx - w / 2, gy - h / 2)
+            if dist > 400:
+                d.ellipse([gx - 2, gy - 2, gx + 2, gy + 2], fill=(*pal["accent"], min(80, int((dist - 400) / 9))))
+
+    hex_r = 46
+    dx_h, dy_h = int(hex_r * 1.5), int(hex_r * math.sqrt(3))
+    for col_i in range(w // dx_h + 2):
+        hx = col_i * dx_h
+        if 540 < hx < w - 540:
+            continue
+        edge_fade = min(1.0, (540 - hx) / 440 if hx <= 540 else (hx - (w - 540)) / 440)
+        al = int(52 * max(0.0, edge_fade))
+        if al < 8:
+            continue
+        for row_i in range(h // dy_h + 2):
+            hy = row_i * dy_h + (dy_h // 2 if col_i % 2 else 0)
+            pts = [(hx + int(hex_r * math.cos(math.radians(60 * k))), hy + int(hex_r * math.sin(math.radians(60 * k)))) for k in range(6)]
+            d.polygon(pts, outline=(*pal["secondary"], al), width=2)
+
+    cards = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    for side, ang in [(-1, -12), (1, 12)]:
+        card = Image.new("RGBA", (360, 230), (0, 0, 0, 0))
+        cd = ImageDraw.Draw(card)
+        cd.rounded_rectangle([4, 4, 356, 226], radius=28, fill=(18, 20, 44, 145), outline=(*pal["accent"], 120), width=3)
+        cd.rounded_rectangle([28, 32, 92, 78], radius=10, fill=(*pal["secondary"], 145))
+        cd.rounded_rectangle([28, 112, 280, 132], radius=8, fill=(255, 255, 255, 85))
+        cd.rounded_rectangle([28, 152, 200, 170], radius=8, fill=(*pal["primary"], 125))
+        cd.ellipse([285, 140, 325, 180], fill=(*pal["secondary"], 135))
+        rot = card.rotate(ang, resample=Image.Resampling.BICUBIC, expand=True)
+        px = 115 if side == -1 else w - 115 - rot.width
+        cards.paste(rot, (px, 290), rot)
+    canvas.alpha_composite(cards.filter(ImageFilter.GaussianBlur(1.2)))
+
+    cx, cy = w // 2, 395
+    for side in (-1, 1):
+        for idx, y_off in enumerate((-125, -42, 42, 125)):
+            sx, sy = cx + side * 315, cy + y_off
+            mx1 = sx + side * (145 + idx * 42)
+            my1 = sy + (y_off // 2)
+            ex = mx1 + side * 210
+            col = pal["primary"] if idx % 2 == 0 else pal["secondary"]
+            d.line([(sx, sy), (mx1, sy), (mx1 + side * 50, my1), (ex, my1)], fill=(*col, 110), width=3)
+            d.ellipse([sx - 6, sy - 6, sx + 6, sy + 6], fill=(*pal["accent"], 190))
+            d.ellipse([ex - 8, my1 - 8, ex + 8, my1 + 8], outline=(*col, 195), width=3)
+            d.ellipse([ex - 3, my1 - 3, ex + 3, my1 + 3], fill=(255, 255, 255, 225))
+
+    for r, w_l, al, col in [(345, 2, 65, pal["secondary"]), (298, 3, 95, pal["primary"]), (250, 4, 125, pal["accent"])]:
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(*col, al), width=w_l)
+    for ang_d in (35, 145, 215, 325):
+        rad = math.radians(ang_d)
+        ox, oy = cx + int(math.cos(rad) * 298), cy + int(math.sin(rad) * 298)
+        d.ellipse([ox - 9, oy - 9, ox + 9, oy + 9], fill=(*pal["accent"], 235))
+
+    canvas.alpha_composite(layer)
+
+
+def _draw_emblem(canvas: Image.Image, kind: str, pal: dict):
+    w, h = canvas.size
+    cx, cy = w // 2, 395
+    mr = 188
+
+    _add_radial_glow(canvas, cx, cy, 250, 250, pal["primary"], 0.45)
+    med = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    md = ImageDraw.Draw(med)
+    md.ellipse([cx - mr, cy - mr, cx + mr, cy + mr], fill=(10, 9, 26, 225), outline=(*pal["accent"], 225), width=6)
+    canvas.alpha_composite(med)
+    _add_radial_glow(canvas, cx, cy + 28, mr - 18, mr - 18, pal["secondary"], 0.28)
+
+    glass = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glass)
+    gd.pieslice([cx - mr + 16, cy - mr + 16, cx + mr - 16, cy + mr - 16], start=200, end=340, fill=(255, 255, 255, 22))
+    gd.ellipse([cx - mr + 16, cy - mr + 16, cx + mr - 16, cy + mr - 16], outline=(*pal["primary"], 135), width=3)
+    for dx, dy in [(0, -mr), (0, mr), (-mr, 0), (mr, 0)]:
+        px, py = cx + dx, cy + dy
+        gd.polygon([(px, py - 12), (px + 12, py), (px, py + 12), (px - 12, py)], fill=(*pal["accent"], 255), outline=(255, 255, 255, 220), width=2)
+    canvas.alpha_composite(glass)
+
+    icon = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(icon)
+    c1, c2, ca = pal["primary"], pal["secondary"], pal["accent"]
+    white = (250, 253, 255, 252)
+    dark = (14, 12, 34, 255)
+
+    if kind == "gamepad":
+        d.rounded_rectangle([cx - 114, cy - 58, cx + 114, cy + 44], radius=48, fill=(*c1, 240), outline=white, width=6)
+        d.polygon([(cx - 110, cy + 4), (cx - 134, cy + 80), (cx - 72, cy + 86), (cx - 50, cy + 40)], fill=(*c1, 240), outline=white, width=5)
+        d.polygon([(cx + 110, cy + 4), (cx + 134, cy + 80), (cx + 72, cy + 86), (cx + 50, cy + 40)], fill=(*c1, 240), outline=white, width=5)
+        d.rectangle([cx - 78, cy - 16, cx - 34, cy], fill=white)
+        d.rectangle([cx - 64, cy - 30, cx - 48, cy + 14], fill=white)
+        for bx, by, bc in [(cx + 56, cy - 28, (*ca, 255)), (cx + 76, cy - 8, (*c2, 255)), (cx + 56, cy + 12, white), (cx + 36, cy - 8, (*ca, 255))]:
+            d.ellipse([bx - 10, by - 10, bx + 10, by + 10], fill=bc)
+        for sx in (cx - 26, cx + 26):
+            d.ellipse([sx - 19, cy + 10, sx + 19, cy + 48], fill=dark, outline=white, width=4)
+        d.line([(cx - 34, cy - 52), (cx + 34, cy - 52)], fill=(*c2, 255), width=7)
+
+    elif kind == "catalog_grid":
+        for gx, gy, col in [(-56, -56, c1), (56, -56, c2), (-56, 56, c2), (56, 56, ca)]:
+            if gx > 0 and gy < 0:
+                pts = [(cx + gx, cy + gy - 44), (cx + gx + 44, cy + gy), (cx + gx, cy + gy + 44), (cx + gx - 44, cy + gy)]
+                d.polygon(pts, fill=(*col, 240), outline=white, width=5)
+            else:
+                d.rounded_rectangle([cx + gx - 40, cy + gy - 40, cx + gx + 40, cy + gy + 40], radius=18, fill=(*col, 235), outline=white, width=5)
+
+    elif kind == "mobile_pro":
+        d.rounded_rectangle([cx - 64, cy - 112, cx + 64, cy + 112], radius=24, fill=dark, outline=white, width=6)
+        d.rounded_rectangle([cx - 50, cy - 88, cx + 50, cy + 80], radius=12, fill=(*c1, 215))
+        pts = [(cx + int(math.cos(math.radians(-90 + i * 36)) * (38 if i % 2 == 0 else 16)), cy - 4 + int(math.sin(math.radians(-90 + i * 36)) * (38 if i % 2 == 0 else 16))) for i in range(10)]
+        d.polygon(pts, fill=(*ca, 255), outline=white, width=3)
+        d.line([(cx - 20, cy + 96), (cx + 20, cy + 96)], fill=white, width=5)
+
+    elif kind == "vbucks":
+        d.ellipse([cx - 108, cy - 96, cx + 122, cy + 124], fill=(*c1, 160), outline=(*ca, 180), width=4)
+        d.ellipse([cx - 114, cy - 114, cx + 114, cy + 114], fill=(*c2, 235), outline=white, width=7)
+        d.ellipse([cx - 90, cy - 90, cx + 90, cy + 90], fill=dark, outline=(*ca, 230), width=4)
+        d.polygon([(cx - 50, cy - 50), (cx - 20, cy - 50), (cx, cy + 18), (cx + 20, cy - 50), (cx + 50, cy - 50), (cx + 16, cy + 56), (cx - 16, cy + 56)], fill=white)
+
+    elif kind == "gift_box":
+        d.rounded_rectangle([cx - 88, cy - 30, cx + 88, cy + 96], radius=16, fill=(*c1, 240), outline=white, width=6)
+        d.rounded_rectangle([cx - 100, cy - 66, cx + 100, cy - 22], radius=12, fill=(*c2, 245), outline=white, width=6)
+        d.rectangle([cx - 18, cy - 66, cx + 18, cy + 96], fill=(*ca, 255), outline=white, width=4)
+        d.ellipse([cx - 64, cy - 112, cx - 4, cy - 58], outline=white, width=7)
+        d.ellipse([cx + 4, cy - 112, cx + 64, cy - 58], outline=white, width=7)
+
+    elif kind == "crown_shield":
+        d.polygon([(cx - 92, cy - 78), (cx + 92, cy - 78), (cx + 82, cy + 28), (cx, cy + 108), (cx - 82, cy + 28)], fill=(*c1, 225), outline=white, width=6)
+        d.polygon([(cx - 58, cy + 22), (cx - 68, cy - 42), (cx - 28, cy - 10), (cx, cy - 54), (cx + 28, cy - 10), (cx + 68, cy - 42), (cx + 58, cy + 22)], fill=(*ca, 255), outline=white, width=4)
+        d.rectangle([cx - 56, cy + 30, cx + 56, cy + 46], fill=white)
+
+    elif kind == "vice_vi":
+        d.polygon([(cx - 106, cy - 76), (cx - 68, cy - 76), (cx - 30, cy + 42), (cx + 8, cy - 76), (cx + 44, cy - 76), (cx - 12, cy + 84), (cx - 48, cy + 84)], fill=white, outline=(*c1, 255), width=5)
+        d.rectangle([cx + 58, cy - 76, cx + 96, cy + 84], fill=(*ca, 255), outline=white, width=5)
+        d.line([(cx - 114, cy - 92), (cx + 104, cy - 92)], fill=(*c1, 255), width=6)
+        d.line([(cx - 62, cy + 100), (cx + 104, cy + 100)], fill=(*c2, 255), width=6)
+
+    elif kind == "brawl_star":
+        pts = [(cx + int(math.cos(math.radians(-98 + i * 36)) * (116 if i % 2 == 0 else 54)), cy + int(math.sin(math.radians(-98 + i * 36)) * (116 if i % 2 == 0 else 54))) for i in range(10)]
+        d.polygon(pts, fill=(*ca, 250), outline=white, width=6)
+        d.ellipse([cx - 28, cy - 18, cx - 10, cy + 6], fill=dark)
+        d.ellipse([cx + 10, cy - 18, cx + 28, cy + 6], fill=dark)
+
+    elif kind == "swords":
+        for s in (-1, 1):
+            d.polygon([(cx + s * 96, cy - 96), (cx + s * 68, cy - 90), (cx - s * 42, cy + 20), (cx - s * 20, cy + 42), (cx + s * 90, cy - 68)], fill=white)
+            d.line([(cx - s * 86, cy + 86), (cx - s * 44, cy + 44)], fill=(*ca, 255), width=20)
+            d.line([(cx - s * 74, cy + 32), (cx - s * 32, cy + 74)], fill=(*c2, 255), width=12)
+        d.polygon([(cx, cy - 40), (cx + 34, cy), (cx, cy + 40), (cx - 34, cy)], fill=(*c1, 255), outline=white, width=5)
+
+    elif kind == "robux_hex":
+        pts = [(cx + int(108 * math.cos(math.radians(30 + 60 * k))), cy + int(108 * math.sin(math.radians(30 + 60 * k)))) for k in range(6)]
+        d.polygon(pts, fill=(*c1, 240), outline=white, width=7)
+        pts_in = [(cx + int(52 * math.cos(math.radians(30 + 60 * k))), cy + int(52 * math.sin(math.radians(30 + 60 * k)))) for k in range(6)]
+        d.polygon(pts_in, fill=dark, outline=(*ca, 255), width=5)
+
+    elif kind == "primogem":
+        pts = [(cx, cy - 118), (cx + 34, cy - 34), (cx + 118, cy), (cx + 34, cy + 34), (cx, cy + 118), (cx - 34, cy + 34), (cx - 118, cy), (cx - 34, cy - 34)]
+        d.polygon(pts, fill=(*ca, 250), outline=white, width=6)
+        pts2 = [(cx, cy - 62), (cx + 18, cy - 18), (cx + 62, cy), (cx + 18, cy + 18), (cx, cy + 62), (cx - 18, cy + 18), (cx - 62, cy), (cx - 18, cy - 18)]
+        d.polygon(pts2, fill=white)
+
+    elif kind == "crosshair":
+        for r, w_l in [(106, 6), (64, 4)]:
+            d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=white, width=w_l)
+        d.ellipse([cx - 15, cy - 15, cx + 15, cy + 15], fill=(*c1, 255), outline=white, width=3)
+        for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+            d.line([(cx + dx * 32, cy + dy * 32), (cx + dx * 130, cy + dy * 130)], fill=(*ca, 255), width=6)
+
+    elif kind == "flame_gem":
+        d.polygon([(cx, cy - 118), (cx + 76, cy - 18), (cx + 92, cy + 48), (cx, cy + 112), (cx - 92, cy + 48), (cx - 76, cy - 18)], fill=(*c2, 235), outline=white, width=6)
+        d.polygon([(cx, cy - 58), (cx + 52, cy + 16), (cx, cy + 84), (cx - 52, cy + 16)], fill=(*ca, 255), outline=white, width=4)
+
+    elif kind == "cash_stack":
+        for off in (18, 0, -18):
+            d.rounded_rectangle([cx - 102, cy - 46 + off, cx + 102, cy + 54 + off], radius=16, fill=dark if off != -18 else (*c1, 240), outline=white, width=5)
+        d.ellipse([cx - 32, cy - 46, cx + 32, cy + 18], fill=(*ca, 255), outline=white, width=4)
+
+    elif kind == "telegram":
+        d.polygon([(cx - 110, cy + 6), (cx + 96, cy - 78), (cx + 52, cy + 86), (cx - 12, cy + 34)], fill=(*c1, 245), outline=white, width=6)
+        d.line([(cx + 92, cy - 74), (cx - 12, cy + 34)], fill=white, width=5)
+        sx, sy = cx + 82, cy - 82
+        d.polygon([(sx, sy - 38), (sx + 10, sy - 10), (sx + 38, sy), (sx + 10, sy + 10), (sx, sy + 38), (sx - 10, sy + 10), (sx - 38, sy), (sx - 10, sy - 10)], fill=(255, 232, 120, 255), outline=white, width=3)
+
+    elif kind == "steam_wheel":
+        d.ellipse([cx + 12, cy - 78, cx + 96, cy + 6], fill=dark, outline=white, width=10)
+        d.ellipse([cx + 36, cy - 54, cx + 72, cy - 18], fill=(*ca, 255))
+        d.line([(cx - 72, cy + 48), (cx + 54, cy - 36)], fill=white, width=24)
+        d.ellipse([cx - 106, cy + 12, cx - 34, cy + 84], fill=(*c1, 255), outline=white, width=8)
+
+    elif kind == "nitro_boost":
+        d.rounded_rectangle([cx - 98, cy - 68, cx + 98, cy + 58], radius=46, fill=(*c1, 245), outline=white, width=6)
+        d.ellipse([cx - 56, cy - 22, cx - 22, cy + 14], fill=white)
+        d.ellipse([cx + 22, cy - 22, cx + 56, cy + 14], fill=white)
+        sx, sy = cx + 84, cy - 76
+        d.polygon([(sx, sy - 34), (sx + 9, sy - 9), (sx + 34, sy), (sx + 9, sy + 9), (sx, sy + 34), (sx - 9, sy + 9), (sx - 34, sy), (sx - 9, sy - 9)], fill=(*c2, 255), outline=white, width=3)
+
+    elif kind == "ai_wave":
+        for bx_off, bh in [(-88, 42), (-52, 84), (-16, 112), (20, 72), (56, 98), (92, 48)]:
+            d.rounded_rectangle([cx + bx_off - 11, cy - bh, cx + bx_off + 11, cy + bh], radius=10, fill=white if abs(bx_off) < 30 else (*c1, 245))
+        sx, sy = cx + 78, cy - 88
+        d.polygon([(sx, sy - 30), (sx + 8, sy - 8), (sx + 30, sy), (sx + 8, sy + 8), (sx, sy + 30), (sx - 8, sy + 8), (sx - 30, sy), (sx - 8, sy - 8)], fill=(*ca, 255))
+
+    elif kind == "ping_bolt":
+        d.arc([cx - 116, cy - 116, cx + 116, cy + 116], start=150, end=390, fill=(*c2, 225), width=10)
+        pts = [(cx + 22, cy - 108), (cx - 64, cy + 6), (cx - 4, cy + 6), (cx - 28, cy + 112), (cx + 68, cy - 10), (cx + 6, cy - 10)]
+        d.polygon(pts, fill=(*ca, 255), outline=white, width=5)
+
+    elif kind == "bank_card":
+        d.rounded_rectangle([cx - 112, cy - 72, cx + 112, cy + 72], radius=22, fill=(*c1, 235), outline=white, width=6)
+        d.rectangle([cx - 112, cy - 36, cx + 112, cy - 8], fill=dark)
+        d.rounded_rectangle([cx - 84, cy + 12, cx - 38, cy + 46], radius=8, fill=(*ca, 255), outline=white, width=3)
+        d.ellipse([cx + 42, cy + 12, cx + 74, cy + 44], fill=(*c2, 240))
+        d.ellipse([cx + 62, cy + 12, cx + 94, cy + 44], fill=white)
+
+    elif kind == "shield_user":
+        d.ellipse([cx - 38, cy - 84, cx + 38, cy - 8], fill=white)
+        d.pieslice([cx - 84, cy + 4, cx + 84, cy + 164], start=180, end=360, fill=(*c1, 245), outline=white, width=6)
+
+    elif kind == "trophy_25":
+        d.polygon([(cx - 78, cy - 82), (cx + 78, cy - 82), (cx + 52, cy + 16), (cx - 52, cy + 16)], fill=(*ca, 250), outline=white, width=6)
+        d.arc([cx - 110, cy - 68, cx - 54, cy - 4], start=90, end=270, fill=white, width=7)
+        d.arc([cx + 54, cy - 68, cx + 110, cy - 4], start=-90, end=90, fill=white, width=7)
+        d.polygon([(cx, cy - 58), (cx + 8, cy - 38), (cx + 28, cy - 38), (cx + 12, cy - 24), (cx + 18, cy - 4), (cx, cy - 16), (cx - 18, cy - 4), (cx - 12, cy - 24), (cx - 28, cy - 38), (cx - 8, cy - 38)], fill=white)
+        d.rectangle([cx - 16, cy + 16, cx + 16, cy + 68], fill=white)
+        d.rounded_rectangle([cx - 58, cy + 68, cx + 58, cy + 92], radius=8, fill=(*c1, 255), outline=white, width=4)
+
+    elif kind == "headset":
+        d.arc([cx - 94, cy - 98, cx + 94, cy + 80], start=180, end=360, fill=white, width=14)
+        d.rounded_rectangle([cx - 108, cy - 18, cx - 72, cy + 56], radius=16, fill=(*c1, 255), outline=white, width=5)
+        d.rounded_rectangle([cx + 72, cy - 18, cx + 108, cy + 56], radius=16, fill=(*c1, 255), outline=white, width=5)
+        d.line([(cx + 90, cy + 56), (cx + 42, cy + 92), (cx, cy + 92)], fill=(*ca, 255), width=8)
+        d.ellipse([cx - 14, cy + 80, cx + 10, cy + 104], fill=white)
+
+    else:
+        d.rounded_rectangle([cx - 74, cy - 96, cx + 74, cy + 96], radius=18, fill=(*c1, 230), outline=white, width=6)
+        for ly in (-46, -10, 26):
+            d.line([(cx - 42, cy + ly), (cx + 42, cy + ly)], fill=white, width=7)
+        d.ellipse([cx + 26, cy + 34, cx + 88, cy + 96], fill=(*ca, 255), outline=white, width=4)
+
+    sh = Image.new("RGBA", (w, h), (4, 3, 12, 0))
+    sh.putalpha(icon.split()[3].filter(ImageFilter.GaussianBlur(10)).point(lambda p: int(p * 0.75)))
+    canvas.alpha_composite(sh, dest=(0, 10))
+    canvas.alpha_composite(icon.filter(ImageFilter.GaussianBlur(18)))
+    canvas.alpha_composite(icon)
+
+
+def _render_3d_title(canvas: Image.Image, line1: str, line2: str, subtitle: str, pal: dict):
+    w, h = canvas.size
+
+    def fit_font_line(text: str, max_w: int, start_sz: int):
+        sz = start_sz
+        dr = ImageDraw.Draw(canvas)
+        while sz >= 64:
+            f = _load_banner_font(sz, "heavy")
+            bb = dr.textbbox((0, 0), text, font=f)
+            if (bb[2] - bb[0]) <= max_w:
+                return f, bb
+            sz -= 6
+        f = _load_banner_font(64, "heavy")
+        return f, dr.textbbox((0, 0), text, font=f)
+
+    mask = Image.new("L", (w, h), 0)
+    md = ImageDraw.Draw(mask)
+
+    if line2:
+        f1, b1 = fit_font_line(line1, w - 340, 166 if len(line1) <= 10 else 136)
+        f2, b2 = fit_font_line(line2, w - 340, 134 if len(line2) <= 12 else 112)
+        w1, h1 = b1[2] - b1[0], b1[3] - b1[1]
+        w2, h2 = b2[2] - b2[0], b2[3] - b2[1]
+        total_h = h1 + h2 + 26
+        top_y = 848 - total_h // 2
+        md.text(((w - w1) // 2 - b1[0], top_y - b1[1]), line1, font=f1, fill=255)
+        md.text(((w - w2) // 2 - b2[0], top_y + h1 + 26 - b2[1]), line2, font=f2, fill=255)
+        sub_y = top_y + total_h + 44
+    else:
+        f1, b1 = fit_font_line(line1, w - 300, 206 if len(line1) <= 9 else (170 if len(line1) <= 13 else 138))
+        w1, h1 = b1[2] - b1[0], b1[3] - b1[1]
+        top_y = 830 - h1 // 2
+        md.text(((w - w1) // 2 - b1[0], top_y - b1[1]), line1, font=f1, fill=255)
+        sub_y = top_y + h1 + 52
+
+    wide_bloom = Image.new("RGBA", (w, h), (*pal["primary"], 0))
+    wide_bloom.putalpha(mask.filter(ImageFilter.GaussianBlur(42)).point(lambda p: min(255, int(p * 0.95))))
+    canvas.alpha_composite(wide_bloom)
+
+    drop_sh = Image.new("RGBA", (w, h), (3, 2, 10, 0))
+    drop_sh.putalpha(mask.filter(ImageFilter.GaussianBlur(18)).point(lambda p: min(255, int(p * 0.95))))
+    canvas.alpha_composite(drop_sh, dest=(0, 24))
+
+    # Fast C-level 8-way dark separation contour
+    contour_mask = Image.new("L", (w, h), 0)
+    for ox, oy in [(-3, 0), (3, 0), (0, -3), (0, 3), (-2, -2), (2, -2), (-2, 2), (2, 2)]:
+        tmp = Image.new("L", (w, h), 0)
+        tmp.paste(mask, (ox, oy))
+        contour_mask = ImageChops.lighter(contour_mask, tmp)
+    contour = Image.new("RGBA", (w, h), (8, 5, 22, 255))
+    contour.putalpha(contour_mask)
+    canvas.alpha_composite(contour)
+
+    ext_depth = 15
+    for depth in range(ext_depth, 0, -1):
+        t = depth / ext_depth
+        ec = tuple(int(pal["extrude"][i] * (1.28 - 0.55 * t)) for i in range(3))
+        ext_layer = Image.new("RGBA", (w, h), (*ec, 255))
+        ext_layer.putalpha(mask)
+        canvas.alpha_composite(ext_layer, dest=(depth // 3, depth))
+
+    face = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    fd = ImageDraw.Draw(face)
+    y_min, y_max = max(0, top_y - 20), min(h - 1, sub_y)
+    span = max(1, y_max - y_min)
+    for y in range(y_min, y_max + 1):
+        t = (y - y_min) / span
+        if t < 0.48:
+            k = t / 0.48
+            c = tuple(int(pal["text_top"][i] + (pal["text_mid"][i] - pal["text_top"][i]) * k) for i in range(3))
+        else:
+            k = (t - 0.48) / 0.52
+            c = tuple(int(pal["text_mid"][i] + (pal["text_bot"][i] - pal["text_mid"][i]) * k) for i in range(3))
+        glint = math.exp(-(((t - 0.46) / 0.052) ** 2)) * 52
+        c = tuple(min(255, int(v + glint)) for v in c)
+        fd.line([(0, y), (w, y)], fill=(*c, 255))
+    face.putalpha(mask)
+    canvas.alpha_composite(face)
+
+    shifted = Image.new("L", (w, h), 0)
+    shifted.paste(mask, (3, 4))
+    rim_mask = ImageChops.subtract(mask, shifted).filter(ImageFilter.GaussianBlur(0.8))
+    rim_layer = Image.new("RGBA", (w, h), (*pal["rim"], 0))
+    rim_layer.putalpha(rim_mask.point(lambda p: min(255, int(p * 1.4))))
+    canvas.alpha_composite(rim_layer)
+
+    if subtitle:
+        f_sub = _load_banner_font(38, "cond")
+        spaced = "  ".join(list(subtitle.upper())) if len(subtitle) <= 22 else subtitle.upper()
+        sd = ImageDraw.Draw(canvas)
+        sb = sd.textbbox((0, 0), spaced, font=f_sub)
+        sw = sb[2] - sb[0]
+        if sw > w - 360:
+            spaced = subtitle.upper()
+            sb = sd.textbbox((0, 0), spaced, font=f_sub)
+            sw = sb[2] - sb[0]
+        sx = (w - sw) // 2 - sb[0]
+        line_y = sub_y + (sb[3] - sb[1]) // 2
+        sd.line([(sx - 95, line_y), (sx - 24, line_y)], fill=(*pal["accent"], 190), width=3)
+        sd.line([(sx + sw + 24, line_y), (sx + sw + 95, line_y)], fill=(*pal["accent"], 190), width=3)
+        sd.text((sx, sub_y - sb[1]), spaced, font=f_sub, fill=(242, 245, 255, 235))
+
+
+def _draw_hud_and_pills(canvas: Image.Image, badge_top: str, chips: list[str], pal: dict, rng: random.Random):
+    w, h = canvas.size
+    hud = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(hud)
+
+    pad, arm, ch = 54, 134, 26
+    for x0, y0, dx, dy in [(pad, pad, 1, 1), (w - pad, pad, -1, 1), (pad, h - pad, 1, -1), (w - pad, h - pad, -1, -1)]:
+        pts = [(x0 + dx * arm, y0), (x0 + dx * ch, y0), (x0, y0 + dy * ch), (x0, y0 + dy * arm)]
+        d.line(pts, fill=(*pal["accent"], 170), width=4)
+        d.ellipse([x0 + dx * arm - 5, y0 - 5, x0 + dx * arm + 5, y0 + 5], fill=(*pal["secondary"], 225))
+
+    f_top = _load_banner_font(32, "heavy")
+    tb = d.textbbox((0, 0), badge_top, font=f_top)
+    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+    pw, ph = tw + 104, 72
+    px0, py0 = (w - pw) // 2, 62
+    d.rounded_rectangle([px0, py0, px0 + pw, py0 + ph], radius=36, fill=(12, 12, 30, 212), outline=(*pal["accent"], 195), width=3)
+    d.line([(px0 + 42, py0 + 3), (px0 + pw - 42, py0 + 3)], fill=(255, 255, 255, 95), width=2)
+    d.polygon([(px0 + 36, py0 + ph // 2 - 10), (px0 + 46, py0 + ph // 2), (px0 + 36, py0 + ph // 2 + 10), (px0 + 26, py0 + ph // 2)], fill=(*pal["secondary"], 255))
+    d.text((px0 + 64 - tb[0], py0 + (ph - th) // 2 - tb[1]), badge_top, font=f_top, fill=(250, 252, 255, 248))
+
+    f_chip = _load_banner_font(30, "heavy")
+    chip_boxes, gap = [], 26
+    for ch_txt in chips:
+        cb = d.textbbox((0, 0), ch_txt, font=f_chip)
+        chip_boxes.append((ch_txt, cb, (cb[2] - cb[0]) + 86, 68))
+    total_cw = sum(x[2] for x in chip_boxes) + gap * (len(chip_boxes) - 1)
+    cur_x, cy0 = (w - total_cw) // 2, h - 142
+    for idx, (ch_txt, cb, box_w, box_h) in enumerate(chip_boxes):
+        bcol = pal["primary"] if idx == 1 else pal["secondary"]
+        d.rounded_rectangle([cur_x, cy0, cur_x + box_w, cy0 + box_h], radius=34, fill=(12, 12, 30, 215), outline=(*bcol, 185), width=3)
+        d.line([(cur_x + 36, cy0 + 3), (cur_x + box_w - 36, cy0 + 3)], fill=(255, 255, 255, 80), width=2)
+        dx_d, dy_d = cur_x + 32, cy0 + box_h // 2
+        d.polygon([(dx_d, dy_d - 8), (dx_d + 8, dy_d), (dx_d, dy_d + 8), (dx_d - 8, dy_d)], fill=(*pal["accent"], 255))
+        d.text((cur_x + 52 - cb[0], cy0 + (box_h - (cb[3] - cb[1])) // 2 - cb[1]), ch_txt, font=f_chip, fill=(246, 249, 255, 245))
+        cur_x += box_w + gap
+
+    sparks = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    spd = ImageDraw.Draw(sparks)
+    for _ in range(60):
+        sx, sy = rng.randint(70, w - 70), rng.randint(90, h - 90)
+        if 520 < sx < w - 520 and 180 < sy < 1180:
+            continue
+        sr = rng.choice([3, 4, 5, 8, 12])
+        col = pal["accent"] if rng.random() < 0.5 else pal["secondary"]
+        spd.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=(*col, rng.randint(85, 205)))
+    canvas.alpha_composite(sparks.filter(ImageFilter.GaussianBlur(2.0)))
+    canvas.alpha_composite(hud)
+
+
+def generate_studio_banner(filepath: str, spec: tuple):
+    theme, scene, emblem, line1, line2, subtitle, badge_top, chips = spec
+    W, H = 2560, 1440
+    pal = PALETTES.get(theme, PALETTES["cyber_purple"])
+    rng = random.Random(sum(ord(c) * (i + 1) for i, c in enumerate(f"{theme}_{scene}_{line1}_{line2}")))
+
+    base = Image.new("RGBA", (W, H), (*pal["bg_top"], 255))
+    bd = ImageDraw.Draw(base)
+    for y in range(0, H, 4):
+        t = y / H
+        c = tuple(int(pal["bg_top"][i] + (pal["bg_bot"][i] - pal["bg_top"][i]) * t) for i in range(3))
+        bd.rectangle([0, y, W, y + 4], fill=(*c, 255))
+
+    _add_radial_glow(base, int(W * 0.18), int(H * 0.25), 980, 680, pal["secondary"], 0.30)
+    _add_radial_glow(base, int(W * 0.84), int(H * 0.72), 1020, 700, pal["primary"], 0.32)
+    _add_radial_glow(base, W // 2, 410, 840, 560, pal["primary"], 0.44)
+    _add_radial_glow(base, W // 2, 850, 980, 440, pal["secondary"], 0.22)
+
+    _draw_god_rays(base, pal, rng)
+
+    if scene == "mythic":
+        _draw_scene_mythic(base, pal, rng)
+    elif scene == "cyber":
+        _draw_scene_cyber_arena(base, pal, rng)
+    elif scene == "vice":
+        _draw_scene_vice(base, pal, rng)
+    else:
+        _draw_scene_fintech(base, pal, rng)
+
+    vig = Image.radial_gradient("L").resize((W, H), Image.Resampling.BILINEAR)
+    dark_vig = Image.new("RGBA", (W, H), (3, 3, 10, 0))
+    dark_vig.putalpha(vig.point(lambda p: int(((p / 255.0) ** 1.95) * 160)))
+    base.alpha_composite(dark_vig)
+
+    _draw_emblem(base, emblem, pal)
+    _render_3d_title(base, line1, line2, subtitle, pal)
+    _draw_hud_and_pills(base, badge_top, chips, pal, rng)
+
+    final = base.convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
+    final.save(filepath, "JPEG", quality=92, subsampling=0, optimize=True)
+
+
+# ================= ЮРИДИЧЕСКИЕ PDF И ПРЕВЬЮ =================
 def _make_doc_thumbnail(banner_path: str, thumb_path: str):
     src = Image.open(banner_path).convert("RGB")
-    bg = Image.blend(src.resize((320, 320), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(12)), Image.new("RGB", (320, 320), (10, 6, 26)), 0.45)
+    bg = Image.blend(src.resize((320, 320), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(14)), Image.new("RGB", (320, 320), (10, 7, 26)), 0.42)
     bh = int(src.height * (320 / src.width))
     bg.paste(src.resize((320, bh), Image.Resampling.LANCZOS), (0, (320 - bh) // 2))
-    bg.save(thumb_path, "JPEG", quality=85, optimize=True)
+    bg.save(thumb_path, "JPEG", quality=88, optimize=True)
 
 
 def _generate_legal_pdf(pdf_path: str, banner_path: str, title: str, subtitle: str, sections: list, reg_fp: str, bold_fp: str):
     W, H, ML, MR, MT, MB = 1000, 1414, 68, 68, 64, 88
     CW = W - ML - MR
-    f_sub, f_sec, f_body, f_foot = ImageFont.truetype(reg_fp, 16), ImageFont.truetype(bold_fp, 22), ImageFont.truetype(reg_fp, 19), ImageFont.truetype(reg_fp, 15)
-    f_title = ImageFont.truetype(bold_fp, 26)
+    f_sub = ImageFont.truetype(reg_fp, 16)
+    f_sec = ImageFont.truetype(bold_fp, 22)
+    f_body = ImageFont.truetype(reg_fp, 19)
+    f_foot = ImageFont.truetype(reg_fp, 15)
+    f_title = ImageFont.truetype(bold_fp, 28)
     pages = []
 
     def new_page(first=False):
-        pg = Image.new("RGB", (W, H), (255, 255, 255))
+        pg = Image.new("RGB", (W, H), (252, 251, 255))
         dr = ImageDraw.Draw(pg)
         if first:
             yc = 0
             if os.path.exists(banner_path):
                 bi = Image.open(banner_path).convert("RGB")
-                bh = int(bi.height * (W / bi.width))
-                pg.paste(bi.resize((W, bh), Image.Resampling.LANCZOS), (0, 0))
-                yc = bh
-            dr.rectangle([0, yc, W, yc + 6], fill=(138, 43, 226))
-            dr.text((ML, yc + 28), title, font=f_title, fill=(24, 16, 48))
-            dr.text((ML, yc + 66), subtitle, font=f_sub, fill=(112, 116, 134))
-            return pg, dr, yc + 100
-        dr.rectangle([0, 0, W, 8], fill=(138, 43, 226))
+                scaled_h = int(bi.height * (W / bi.width))
+                bi_scaled = bi.resize((W, scaled_h), Image.Resampling.LANCZOS)
+                # Sleek header crop preserving central emblem + 3D title
+                crop_h = min(340, scaled_h)
+                top_off = max(0, (scaled_h - crop_h) // 2)
+                pg.paste(bi_scaled.crop((0, top_off, W, top_off + crop_h)), (0, 0))
+                yc = crop_h
+            dr.rectangle([0, yc, W, yc + 6], fill=(132, 48, 245))
+            dr.text((ML, yc + 26), title, font=f_title, fill=(22, 14, 46))
+            dr.text((ML, yc + 66), subtitle, font=f_sub, fill=(108, 112, 134))
+            return pg, dr, yc + 104
+        dr.rectangle([0, 0, W, 8], fill=(132, 48, 245))
         return pg, dr, MT
 
     page, draw, y = new_page(True)
     pages.append(page)
     for st, paras in sections:
-        if y + 84 > H - MB:
+        if y + 86 > H - MB:
             page, draw, y = new_page(False)
             pages.append(page)
-        draw.text((ML, y), st, font=f_sec, fill=(72, 24, 148))
+        draw.text((ML, y), st, font=f_sec, fill=(84, 28, 178))
         y += 32
-        draw.line([(ML, y), (W - MR, y)], fill=(230, 222, 248), width=2)
+        draw.line([(ML, y), (W - MR, y)], fill=(226, 218, 246), width=2)
         y += 14
         for p in paras:
             ind = 16 if p.startswith("•") else 0
@@ -481,17 +1465,17 @@ def _generate_legal_pdf(pdf_path: str, banner_path: str, title: str, subtitle: s
                 if y + 27 > H - MB:
                     page, draw, y = new_page(False)
                     pages.append(page)
-                draw.text((ML + ind, y), ln, font=f_body, fill=(32, 34, 44))
+                draw.text((ML + ind, y), ln, font=f_body, fill=(30, 32, 44))
                 y += 27
             y += 9
         y += 12
 
     for i, pg in enumerate(pages, 1):
         dr = ImageDraw.Draw(pg)
-        dr.line([(ML, H - 64), (W - MR, H - 64)], fill=(228, 226, 238), width=1)
-        dr.text((ML, H - 48), f"Bombych Store • Поддержка: {SUPPORT_USERNAME}", font=f_foot, fill=(125, 128, 145))
+        dr.line([(ML, H - 64), (W - MR, H - 64)], fill=(226, 224, 238), width=1)
+        dr.text((ML, H - 48), f"Bombych Store  •  Официальная оферта  •  Поддержка: {SUPPORT_USERNAME}", font=f_foot, fill=(120, 124, 142))
         lbl = f"Стр. {i} из {len(pages)}"
-        dr.text((W - MR - dr.textlength(lbl, font=f_foot), H - 48), lbl, font=f_foot, fill=(125, 128, 145))
+        dr.text((W - MR - dr.textlength(lbl, font=f_foot), H - 48), lbl, font=f_foot, fill=(120, 124, 142))
 
     pages[0].save(pdf_path, "PDF", resolution=120.0, save_all=(len(pages) > 1), append_images=pages[1:])
 
@@ -500,8 +1484,8 @@ def prepare_legal_documents():
     os.makedirs(IMG_DIR, exist_ok=True)
     reg_f, bold_f = _resolve_doc_fonts()
     specs = [
-        ("terms", "terms.jpg", "Пользовательское соглашение", "Bombych Store • Актуальная редакция", TERMS_SECTIONS, "terms_doc", "Пользовательское_соглашение_BombychStore"),
-        ("privacy", "privacy.jpg", "Политика конфиденциальности", "Bombych Store • Актуальная редакция", PRIVACY_SECTIONS, "privacy_doc", "Политика_конфиденциальности_BombychStore"),
+        ("terms", "terms.jpg", "Пользовательское соглашение", "Bombych Store  •  Актуальная редакция", TERMS_SECTIONS, "terms_doc", "Пользовательское_соглашение_BombychStore"),
+        ("privacy", "privacy.jpg", "Политика конфиденциальности", "Bombych Store  •  Актуальная редакция", PRIVACY_SECTIONS, "privacy_doc", "Политика_конфиденциальности_BombychStore"),
     ]
     DOC_META.clear()
     for key, bname, title, sub, secs, dbase, sbase in specs:
@@ -525,214 +1509,19 @@ def prepare_legal_documents():
         FILE_HASHES[ckey] = f"{_file_md5(dpath)}:{_file_md5(tpath) if os.path.exists(tpath) else ''}"
 
 
-def _make_fallback_logo() -> Image.Image:
-    sz = 360
-    im = Image.new("RGBA", (sz, sz), (16, 6, 36, 255))
-    dr = ImageDraw.Draw(im)
-    for y in range(sz):
-        k = math.sin((y / sz) * math.pi)
-        dr.line([(0, y), (sz, y)], fill=(int(45 + 135 * k), int(15 + 55 * k), int(85 + 145 * k), 255))
-    dr.text((34, 102), "Bombych", font=_load_bold_font(74), fill=(255, 255, 255, 255), stroke_width=3, stroke_fill=(160, 40, 240, 255))
-    dr.text((88, 188), "Store", font=_load_bold_font(62), fill=(255, 255, 255, 255), stroke_width=3, stroke_fill=(160, 40, 240, 255))
-    return im
-
-
-def _build_atmospheric_sphere(logo_img: Image.Image, diameter: int, angle: float, tint_mode: str, opacity: float = 0.85) -> Image.Image:
-    src = logo_img.convert("RGBA").resize((diameter, diameter), Image.Resampling.LANCZOS)
-    r, g, b, a = src.split()
-    if tint_mode == "red":
-        src = Image.merge("RGBA", (b, g.point(lambda p: p // 3), r.point(lambda p: p // 4), a))
-    elif tint_mode == "cyan":
-        src = Image.merge("RGBA", (g.point(lambda p: int(p * 0.6)), b, b, a))
-    elif tint_mode == "gold":
-        src = Image.merge("RGBA", (b, b.point(lambda p: int(p * 0.72)), g.point(lambda p: p // 3), a))
-    elif tint_mode == "emerald":
-        src = Image.merge("RGBA", (g.point(lambda p: p // 2), b, g.point(lambda p: int(p * 0.7)), a))
-    src = src.rotate(angle, resample=Image.Resampling.BICUBIC, expand=False)
-    mask = Image.new("L", (diameter, diameter), 0)
-    ImageDraw.Draw(mask).ellipse([2, 2, diameter - 2, diameter - 2], fill=int(255 * opacity))
-    shade = Image.new("RGBA", (diameter, diameter), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(shade)
-    cx = cy = rad = diameter // 2
-    for step in range(rad, int(rad * 0.68), -3):
-        ratio = (step / rad - 0.68) / 0.32
-        sd.ellipse([cx - step, cy - step, cx + step, cy + step], outline=(4, 2, 14, int((ratio ** 1.7) * 200)), width=4)
-    out = Image.new("RGBA", (diameter, diameter), (0, 0, 0, 0))
-    out.paste(src, (0, 0), mask)
-    return Image.alpha_composite(out, shade)
-
-
-def _draw_foreground_foliage_and_grass(base: Image.Image, pal: dict, rng: random.Random):
-    w, h = base.size
-    fg, rim = Image.new("RGBA", (w, h), (0, 0, 0, 0)), Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    fdraw, rdraw = ImageDraw.Draw(fg), ImageDraw.Draw(rim)
-    dark_sil, mid_sil = (3, 4, 12, 248), (6, 8, 22, 215)
-    rim_l, rim_r, rim_c = (*pal["corner_left"], 110), (*pal["corner_right"], 110), (*pal["glow"], 95)
-
-    for side in ("left", "right"):
-        for i in range(42):
-            cx = rng.randint(-30, 125) if side == "left" else rng.randint(w - 125, w + 30)
-            rx, cy, ry = rng.randint(24, 65), rng.randint(-20, h + 15), rng.randint(20, 55)
-            rc, es = (rim_l, 5) if side == "left" else (rim_r, -5)
-            rdraw.ellipse([cx - rx + es, cy - ry, cx + rx + es, cy + ry], fill=rc)
-            fdraw.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=dark_sil if i % 2 == 0 else mid_sil)
-        for _ in range(38):
-            x0 = rng.randint(25, 110) if side == "left" else rng.randint(w - 110, w - 25)
-            x1 = x0 + rng.randint(25, 90) if side == "left" else x0 - rng.randint(25, 90)
-            y0, rc = rng.randint(10, h - 20), (rim_l if side == "left" else rim_r)
-            y1 = y0 + rng.randint(-40, 35)
-            xm, ym = (x0 + x1) // 2, (y0 + y1) // 2 - rng.randint(4, 14)
-            rdraw.polygon([(x0, y0 - 4), (xm, ym - 4), (x1, y1), (xm, ym + 4), (x0, y0 + 5)], fill=rc)
-            fdraw.polygon([(x0, y0 - 3), (xm, ym - 3), (x1, y1), (xm, ym + 3), (x0, y0 + 4)], fill=dark_sil)
-
-    for b_idx in range(6):
-        bx = int(w * (0.28 + b_idx * 0.085) + rng.randint(-25, 25))
-        length, angle = rng.randint(65, 135), math.radians(rng.uniform(72, 118))
-        ex, ey = bx + int(math.cos(angle) * length), int(math.sin(angle) * length)
-        fdraw.line([(bx, -10), (ex, ey)], fill=dark_sil, width=5)
-        steps = rng.randint(16, 26)
-        for s in range(steps):
-            t = s / steps
-            px, py = int(bx + (ex - bx) * t), int(-10 + (ey + 10) * t)
-            for ss in (-1, 1):
-                na, nl = angle + ss * math.radians(rng.uniform(22, 52)), rng.randint(18, 42) * (1.0 - 0.35 * t)
-                nx, ny = px + int(math.cos(na) * nl), py + int(math.sin(na) * nl)
-                rdraw.line([(px, py + 1), (nx, ny + 1)], fill=rim_c, width=2)
-                fdraw.line([(px, py), (nx, ny)], fill=dark_sil, width=2)
-
-    for _ in range(135):
-        gx = rng.randint(-10, w + 10)
-        gh = rng.randint(24, int(52 + 65 * ((abs(gx - w / 2) / (w / 2)) ** 1.3)))
-        lean, bw = rng.randint(-38, 38), rng.randint(3, 7)
-        tip_x, tip_y, mid_x, mid_y = gx + lean, h - gh, gx + lean // 2, h - int(gh * 0.55)
-        r_col = rim_l if gx < w * 0.35 else (rim_r if gx > w * 0.65 else rim_c)
-        rdraw.polygon([(gx - bw, h + 4), (mid_x - 2, mid_y), (tip_x, tip_y - 2), (mid_x + 2, mid_y), (gx + bw, h + 4)], fill=r_col)
-        fdraw.polygon([(gx - bw, h + 4), (mid_x - 1, mid_y), (tip_x, tip_y), (mid_x + 2, mid_y), (gx + bw, h + 4)], fill=dark_sil)
-
-    base.alpha_composite(rim.filter(ImageFilter.GaussianBlur(3.2)))
-    base.alpha_composite(fg.filter(ImageFilter.GaussianBlur(1.1)))
-
-
-def _render_chisel_3d_text(canvas: Image.Image, line1: str, line2: str, pal: dict):
-    w, h = canvas.size
-    tm = Image.new("L", (w, h), 0)
-    md = ImageDraw.Draw(tm)
-    if line2:
-        f1, b1 = _fit_font(md, line1, w - 90, 104 if len(line1) <= 9 else 84)
-        f2, b2 = _fit_font(md, line2, w - 90, 86 if len(line2) <= 10 else 72)
-        w1, h1, w2, h2 = b1[2] - b1[0], b1[3] - b1[1], b2[2] - b2[0], b2[3] - b2[1]
-        y1 = (h - (h1 + h2 + 18)) // 2 - b1[1] - 4
-        md.text(((w - w1) // 2 - b1[0], y1), line1, font=f1, fill=255)
-        md.text(((w - w2) // 2 - b2[0], y1 + b1[1] + h1 + 18 - b2[1]), line2, font=f2, fill=255)
-    else:
-        f1, b1 = _fit_font(md, line1, w - 90, 146 if len(line1) <= 7 else (112 if len(line1) <= 10 else 92))
-        md.text(((w - (b1[2] - b1[0])) // 2 - b1[0], (h - (b1[3] - b1[1])) // 2 - b1[1] - 4), line1, font=f1, fill=255)
-
-    nl = Image.new("RGBA", (w, h), (*pal["glow"], 0))
-    nl.putalpha(tm.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.GaussianBlur(12)).point(lambda p: int(p * 0.72)))
-    canvas.alpha_composite(nl)
-
-    sh = Image.new("RGBA", (w, h), (4, 2, 12, 0))
-    sh.putalpha(tm.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(6)).point(lambda p: int(p * 0.85)))
-    canvas.alpha_composite(sh, dest=(0, 6))
-
-    st = Image.new("RGBA", (w, h), (*pal["stroke"], 255))
-    st.putalpha(tm.filter(ImageFilter.MaxFilter(5)))
-    canvas.alpha_composite(st)
-
-    hm, cur = Image.new("L", (w, h), 0), tm
-    for _ in range(8):
-        hm = ImageChops.add(hm, cur.point(lambda p: 31 if p > 128 else 0))
-        cur = cur.filter(ImageFilter.MinFilter(3))
-    h_ul, h_dr = Image.new("L", (w, h), 0), Image.new("L", (w, h), 0)
-    h_ul.paste(hm, (-3, -3))
-    h_dr.paste(hm, (3, 3))
-    lf = ImageChops.subtract(h_dr, hm).point(lambda p: min(255, int(p * 3.8)))
-    df = ImageChops.subtract(h_ul, hm).point(lambda p: min(255, int(p * 3.8)))
-
-    face = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    fd = ImageDraw.Draw(face)
-    r1, g1, b1 = pal["text_top"]
-    r2, g2, b2 = pal["text_bot"]
-    for y in range(h):
-        t = y / h
-        fd.line([(0, y), (w, y)], fill=(int(r1 + (r2 - r1) * t), int(g1 + (g2 - g1) * t), int(b1 + (b2 - b1) * t), 255))
-    face.putalpha(tm)
-    canvas.alpha_composite(face)
-
-    hl = Image.new("RGBA", (w, h), (255, 240, 255, 0))
-    hl.putalpha(ImageChops.multiply(lf, tm).point(lambda p: int(p * 0.85)))
-    canvas.alpha_composite(hl)
-    dk = Image.new("RGBA", (w, h), (*pal["stroke"], 0))
-    dk.putalpha(ImageChops.multiply(df, tm).point(lambda p: int(p * 0.85)))
-    canvas.alpha_composite(dk)
-
-
-def generate_scenic_banner(filepath: str, logo_img: Image.Image, theme: str, line1: str, line2: str):
-    w, h = 900, 300
-    pal = THEME_PALETTES.get(theme, THEME_PALETTES["purple_forest"])
-    rng = random.Random(sum(ord(c) for c in f"{theme}_{line1}_{line2}"))
-    base = Image.new("RGBA", (w, h), (*pal["bg"], 255))
-    bdraw = ImageDraw.Draw(base)
-    for y in range(h):
-        t = math.sin((y / h) * math.pi)
-        bdraw.line([(0, y), (w, y)], fill=(min(255, int(pal["bg"][0] + pal["glow"][0] * 0.24 * t)), min(255, int(pal["bg"][1] + pal["glow"][1] * 0.24 * t)), min(255, int(pal["bg"][2] + pal["glow"][2] * 0.28 * t)), 255))
-
-    ll = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ld = ImageDraw.Draw(ll)
-    ld.ellipse([-60, 125, 290, 360], fill=(*pal["corner_left"], 155))
-    ld.ellipse([610, 95, 960, 355], fill=(*pal["corner_right"], 130))
-    ld.ellipse([185, 20, 715, 295], fill=(*pal["glow"], 155))
-    ld.polygon([(465, 58), (542, 148), (690, 178), (558, 240), (590, 298), (448, 258), (275, 292), (332, 222), (235, 168), (378, 148)], fill=(*pal["star"], 215))
-    base = Image.alpha_composite(base, ll.filter(ImageFilter.GaussianBlur(28)))
-
-    for sx, sy, diam, ang, br, op in ((295, -24, 215, -18, 1.8, 0.88), (455, 240, 145, 25, 2.5, 0.72), (690, 185, 185, -35, 2.2, 0.75)):
-        orb = _build_atmospheric_sphere(logo_img, diam, ang, pal["tint_mode"], opacity=op).filter(ImageFilter.GaussianBlur(br))
-        layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        layer.paste(orb, (sx, sy), orb)
-        base = Image.alpha_composite(base, layer)
-
-    sp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    spd = ImageDraw.Draw(sp)
-    for _ in range(42):
-        px, py, pr = rng.randint(40, w - 40), rng.randint(25, h - 25), rng.randint(2, 6)
-        spd.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(*pal["spark"], rng.randint(90, 220)))
-    base = Image.alpha_composite(base, sp.filter(ImageFilter.GaussianBlur(1.6)))
-
-    _draw_foreground_foliage_and_grass(base, pal, rng)
-    _render_chisel_3d_text(base, line1, line2, pal)
-    base.convert("RGB").save(filepath, "JPEG", quality=82, optimize=True)
-
-
-def prepare_all_banners():
+def prepare_all_banners(force_regenerate: bool = False):
     cleanup_old_files()
     os.makedirs(IMG_DIR, exist_ok=True)
-    lp = _find_user_file(USER_UPLOADED_MAP["logo.jpg"])
-    logo_img = Image.open(lp).convert("RGBA") if lp else _make_fallback_logo()
 
-    for target, cands in USER_UPLOADED_MAP.items():
-        if target != "logo.jpg":
-            found = _find_user_file(cands)
-            if found:
-                Image.open(found).convert("RGB").save(os.path.join(IMG_DIR, target), "JPEG", quality=86, optimize=True)
-
-    for _, _, _, img_name, theme, (t1, t2), _, _ in CATEGORIES_DATA:
+    for _, _, _, img_name, spec, _, _ in CATEGORIES_DATA:
         dest = os.path.join(IMG_DIR, img_name)
-        if not os.path.exists(dest):
-            found = _find_user_file([img_name, img_name.replace(".jpg", ".png")])
-            if found:
-                Image.open(found).convert("RGB").save(dest, "JPEG", quality=86, optimize=True)
-            else:
-                generate_scenic_banner(dest, logo_img, theme, t1, t2)
+        if force_regenerate or not os.path.exists(dest):
+            generate_studio_banner(dest, spec)
 
-    for img_name, theme, (t1, t2) in SERVICE_BANNERS:
+    for img_name, spec in SERVICE_BANNERS:
         dest = os.path.join(IMG_DIR, img_name)
-        if not os.path.exists(dest):
-            found = _find_user_file([img_name, img_name.replace(".jpg", ".png")])
-            if found:
-                Image.open(found).convert("RGB").save(dest, "JPEG", quality=86, optimize=True)
-            else:
-                generate_scenic_banner(dest, logo_img, theme, t1, t2)
+        if force_regenerate or not os.path.exists(dest):
+            generate_studio_banner(dest, spec)
 
     FILE_HASHES.clear()
     for fn in os.listdir(IMG_DIR):
@@ -741,7 +1530,24 @@ def prepare_all_banners():
     prepare_legal_documents()
 
 
-# ================= БАЗА ДАННЫХ И КЭШ =================
+# ================= БАЗА ДАННЫХ И КЭШ КАТАЛОГА =================
+def _format_btn_price(short_btn: str, price: float) -> str:
+    clean = short_btn.split("•")[0].strip()
+    return f"{clean} • {price:.0f}₽"
+
+
+def _parent_hub_back(cid: int) -> tuple[str, str]:
+    if cid in FORTNITE_CAT_IDS:
+        return ("⬅️ К Fortnite", "nav_fortnite")
+    if cid in HUB_PC_CAT_IDS:
+        return ("⬅️ ПК и Консоли", "nav_hub_pc")
+    if cid in HUB_MOBILE_CAT_IDS:
+        return ("⬅️ Мобильные", "nav_hub_mobile")
+    if cid in HUB_SERVICES_CAT_IDS:
+        return ("⬅️ Сервисы", "nav_hub_services")
+    return ("⬅️ В каталог", "nav_catalog")
+
+
 async def init_db_and_cache():
     global DB_CONN
     DB_CONN = await aiosqlite.connect(DB_PATH, timeout=15)
@@ -779,18 +1585,33 @@ async def init_db_and_cache():
 
         async with DB_CONN.execute("SELECT COUNT(*) FROM categories") as cur:
             cat_count = (await cur.fetchone())[0]
+        async with DB_CONN.execute("SELECT value FROM settings WHERE key = 'catalog_ver'") as cur:
+            ver_row = await cur.fetchone()
+        cur_ver = ver_row[0] if ver_row else None
+
         if cat_count == 0:
-            for cid, sn, ft, cimg, _, _, cd, items in CATEGORIES_DATA:
+            for cid, sn, ft, cimg, _, cd, items in CATEGORIES_DATA:
                 await DB_CONN.execute("INSERT INTO categories (id, short_name, full_title, image_name, description) VALUES (?, ?, ?, ?, ?)", (cid, sn, ft, cimg, cd))
                 for fn, sb, op, np in items:
-                    lbl = sb if "₽" in sb else f"{sb} • {np}₽"
+                    lbl = _format_btn_price(sb, np)
                     await DB_CONN.execute("INSERT INTO products (category_id, full_name, btn_label, old_price, price, image_name) VALUES (?, ?, ?, ?, ?, ?)", (cid, fn, lbl, op, np, cimg))
-        else:
-            async with DB_CONN.execute("SELECT value FROM settings WHERE key = 'catalog_ver'") as cur:
-                row = await cur.fetchone()
-            if (row[0] if row else None) != CATALOG_SCHEMA_VERSION:
-                for cid, sn, ft, cimg, _, _, cd, _ in CATEGORIES_DATA:
-                    await DB_CONN.execute("UPDATE categories SET short_name = ?, full_title = ?, image_name = ?, description = ? WHERE id = ?", (sn, ft, cimg, cd, cid))
+        elif cur_ver != CATALOG_SCHEMA_VERSION:
+            for cid, sn, ft, cimg, _, cd, items in CATEGORIES_DATA:
+                await DB_CONN.execute(
+                    "INSERT INTO categories (id, short_name, full_title, image_name, description) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET short_name=excluded.short_name, full_title=excluded.full_title, image_name=excluded.image_name, description=excluded.description",
+                    (cid, sn, ft, cimg, cd),
+                )
+                await DB_CONN.execute("UPDATE products SET image_name = ? WHERE category_id = ?", (cimg, cid))
+                # Sync seeded items while preserving any custom admin-added items
+                async with DB_CONN.execute("SELECT id FROM products WHERE category_id = ? ORDER BY id", (cid,)) as cur:
+                    existing_ids = [r[0] for r in await cur.fetchall()]
+                if len(existing_ids) == len(items):
+                    for pid_row, (fn, sb, op, np) in zip(existing_ids, items):
+                        await DB_CONN.execute(
+                            "UPDATE products SET full_name = ?, btn_label = ?, old_price = ?, price = ?, image_name = ? WHERE id = ?",
+                            (fn, _format_btn_price(sb, np), op, np, cimg, pid_row),
+                        )
 
         await DB_CONN.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('catalog_ver', ?)", (CATALOG_SCHEMA_VERSION,))
         await DB_CONN.commit()
@@ -814,7 +1635,7 @@ async def init_db_and_cache():
 
 
 async def reload_catalog_cache():
-    global RAM_CATALOG_KB, RAM_FORTNITE_KB
+    global RAM_CATALOG_KB, RAM_ALL_CATS_KB, RAM_HUB_PC_KB, RAM_HUB_MOBILE_KB, RAM_HUB_SERVICES_KB, RAM_FORTNITE_KB
     RAM_CATS.clear()
     RAM_CAT_ORDER.clear()
     RAM_PRODS.clear()
@@ -827,21 +1648,91 @@ async def reload_catalog_cache():
         async with DB_CONN.execute("SELECT id, category_id, full_name, btn_label, old_price, price, image_name FROM products ORDER BY id") as cur:
             prods = await cur.fetchall()
 
-    cb, fb = InlineKeyboardBuilder(), InlineKeyboardBuilder()
-    cb.button(text="🎮 Fortnite", callback_data="nav_fortnite")
     for cid, sn, ft, cimg, cd in cats:
         RAM_CAT_ORDER.append(cid)
         RAM_CATS[cid] = {"id": cid, "short_name": sn, "full_title": ft, "image_name": cimg, "description": cd}
-        (fb if cid in FORTNITE_CAT_IDS else cb).button(text=sn, callback_data=f"cat_{cid}")
-    cb.adjust(2)
-    cb.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="nav_home"))
-    RAM_CATALOG_KB = cb.as_markup()
 
-    fb.adjust(2, 1)
-    fb.row(InlineKeyboardButton(text="🧶 Инструкция по привязке Xbox", callback_data="nav_xbox"))
-    fb.row(InlineKeyboardButton(text="⬅️ В каталог", callback_data="nav_catalog"), InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home"))
-    RAM_FORTNITE_KB = fb.as_markup()
+    # 1. Главная витрина каталога (сгруппированная по разделам + хиты)
+    RAM_CATALOG_KB = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎮 Игры ПК и Консоли", callback_data="nav_hub_pc")],
+        [InlineKeyboardButton(text="📱 Мобильные игры", callback_data="nav_hub_mobile")],
+        [InlineKeyboardButton(text="💻 Подписки, ИИ и Банки", callback_data="nav_hub_services")],
+        [
+            InlineKeyboardButton(text="💎 Fortnite", callback_data="nav_fortnite"),
+            InlineKeyboardButton(text="⭐ Brawl Stars", callback_data="cat_5"),
+        ],
+        [
+            InlineKeyboardButton(text="✈️ Telegram", callback_data="cat_14"),
+            InlineKeyboardButton(text="💠 Steam", callback_data="cat_15"),
+        ],
+        [InlineKeyboardButton(text="📋 Все категории списком", callback_data="nav_catalog_all")],
+        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="nav_home")],
+    ])
 
+    # 2. Полный список всех категорий (для быстрого обзора)
+    all_b = InlineKeyboardBuilder()
+    all_b.button(text="🎮 Fortnite (3 раздела)", callback_data="nav_fortnite")
+    for cid in RAM_CAT_ORDER:
+        if cid not in FORTNITE_CAT_IDS:
+            all_b.button(text=RAM_CATS[cid]["short_name"], callback_data=f"cat_{cid}")
+    all_b.adjust(2)
+    all_b.row(
+        InlineKeyboardButton(text="⬅️ По разделам", callback_data="nav_catalog"),
+        InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home"),
+    )
+    RAM_ALL_CATS_KB = all_b.as_markup()
+
+    # 3. Хаб: ПК и Консоли
+    pc_b = InlineKeyboardBuilder()
+    pc_b.button(text="🎮 Fortnite (ВБ / Подарки / Отряд)", callback_data="nav_fortnite")
+    for cid in HUB_PC_CAT_IDS:
+        if cid in RAM_CATS:
+            pc_b.button(text=RAM_CATS[cid]["short_name"], callback_data=f"cat_{cid}")
+    pc_b.adjust(1, 2, 2)
+    pc_b.row(
+        InlineKeyboardButton(text="⬅️ В каталог", callback_data="nav_catalog"),
+        InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home"),
+    )
+    RAM_HUB_PC_KB = pc_b.as_markup()
+
+    # 4. Хаб: Мобильные игры
+    mob_b = InlineKeyboardBuilder()
+    for cid in HUB_MOBILE_CAT_IDS:
+        if cid in RAM_CATS:
+            mob_b.button(text=RAM_CATS[cid]["short_name"], callback_data=f"cat_{cid}")
+    mob_b.adjust(2)
+    mob_b.row(
+        InlineKeyboardButton(text="⬅️ В каталог", callback_data="nav_catalog"),
+        InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home"),
+    )
+    RAM_HUB_MOBILE_KB = mob_b.as_markup()
+
+    # 5. Хаб: Подписки и сервисы
+    srv_b = InlineKeyboardBuilder()
+    for cid in HUB_SERVICES_CAT_IDS:
+        if cid in RAM_CATS:
+            srv_b.button(text=RAM_CATS[cid]["short_name"], callback_data=f"cat_{cid}")
+    srv_b.adjust(2, 2, 1)
+    srv_b.row(
+        InlineKeyboardButton(text="⬅️ В каталог", callback_data="nav_catalog"),
+        InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home"),
+    )
+    RAM_HUB_SERVICES_KB = srv_b.as_markup()
+
+    # 6. Подхаб: Fortnite
+    fn_b = InlineKeyboardBuilder()
+    for cid in FORTNITE_CAT_IDS:
+        if cid in RAM_CATS:
+            fn_b.button(text=RAM_CATS[cid]["short_name"], callback_data=f"cat_{cid}")
+    fn_b.adjust(2, 1)
+    fn_b.row(InlineKeyboardButton(text="🔗 Инструкция по привязке Xbox", callback_data="nav_xbox"))
+    fn_b.row(
+        InlineKeyboardButton(text="⬅️ ПК и Консоли", callback_data="nav_hub_pc"),
+        InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home"),
+    )
+    RAM_FORTNITE_KB = fn_b.as_markup()
+
+    # 7. Экраны отдельных категорий и позиций
     by_cat: dict[int, list] = {cid: [] for cid in RAM_CAT_ORDER}
     for pid, cid, fn, bl, op, pr, pi in prods:
         p = {"id": pid, "category_id": cid, "full_name": fn, "btn_label": bl, "old_price": op, "price": pr, "image_name": pi}
@@ -852,14 +1743,25 @@ async def reload_catalog_cache():
         pb, lines = InlineKeyboardBuilder(), []
         for p in by_cat.get(cid, []):
             pb.button(text=p["btn_label"], callback_data=f"prod_{p['id']}")
-            lines.append(f"▫️ <b>{html.escape(p['full_name'])}</b> — <s>{p['old_price']:.0f}₽</s> <b><code>{p['price']:.0f} ₽</code></b>")
+            if p["old_price"] > p["price"]:
+                lines.append(f"▫️ <b>{html.escape(p['full_name'])}</b> — <s>{p['old_price']:.0f}₽</s> <b><code>{p['price']:.0f} ₽</code></b>")
+            else:
+                lines.append(f"▫️ <b>{html.escape(p['full_name'])}</b> — <b><code>{p['price']:.0f} ₽</code></b>")
         pb.adjust(2)
         if cid in (1, 3):
-            pb.row(InlineKeyboardButton(text="🧶 Инструкция по привязке Xbox", callback_data="nav_xbox"))
-        back_cb = ("⬅️ К Fortnite", "nav_fortnite") if cid in FORTNITE_CAT_IDS else ("⬅️ Назад", "nav_catalog")
-        pb.row(InlineKeyboardButton(text=back_cb[0], callback_data=back_cb[1]), InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home"))
+            pb.row(InlineKeyboardButton(text="🔗 Инструкция по привязке Xbox", callback_data="nav_xbox"))
+        back_lbl, back_cb = _parent_hub_back(cid)
+        pb.row(
+            InlineKeyboardButton(text=back_lbl, callback_data=back_cb),
+            InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home"),
+        )
         RAM_CAT_KBS[cid] = pb.as_markup()
-        RAM_CAT_CAPTIONS[cid] = f"<b>{cat['full_title']}</b>\n━━━━━━━━━━━━━━━━━━━━\n{cat['description']}\n\n<blockquote>" + "\n".join(lines) + "</blockquote>\n👇 <b>Выберите нужную позицию:</b>"
+        RAM_CAT_CAPTIONS[cid] = (
+            f"<b>{cat['full_title']}</b>\n\n"
+            f"{cat['description']}\n\n"
+            f"<blockquote>" + "\n".join(lines) + "</blockquote>\n"
+            f"👇 <b>Выберите нужную позицию:</b>"
+        )
 
 
 async def _save_file_id_bg(k: str, fid: str):
@@ -886,7 +1788,10 @@ async def register_user(user, force_update: bool = False, referrer_id: int | Non
     try:
         async with DB_LOCK:
             if is_new:
-                await DB_CONN.execute("INSERT OR IGNORE INTO users (user_id, username, first_name, joined_at, accepted_terms, referrer_id) VALUES (?, ?, ?, ?, 0, ?)", (user.id, uname, fname, datetime.now().strftime("%d.%m.%Y"), valid_ref))
+                await DB_CONN.execute(
+                    "INSERT OR IGNORE INTO users (user_id, username, first_name, joined_at, accepted_terms, referrer_id) VALUES (?, ?, ?, ?, 0, ?)",
+                    (user.id, uname, fname, datetime.now().strftime("%d.%m.%Y"), valid_ref),
+                )
             await DB_CONN.execute("UPDATE users SET username = ?, first_name = ? WHERE user_id = ?", (uname, fname, user.id))
             await DB_CONN.commit()
     except Exception:
@@ -900,7 +1805,7 @@ async def set_user_accepted(user, accepted: bool):
         await DB_CONN.execute(
             "INSERT INTO users (user_id, username, first_name, joined_at, accepted_terms) VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(user_id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name, accepted_terms=excluded.accepted_terms",
-            (user.id, user.username or "", user.first_name or "Гость", datetime.now().strftime("%d.%m.%Y"), val)
+            (user.id, user.username or "", user.first_name or "Гость", datetime.now().strftime("%d.%m.%Y"), val),
         )
         await DB_CONN.commit()
     KNOWN_USERS.add(user.id)
@@ -1055,52 +1960,260 @@ async def show_dynamic_photo(call: CallbackQuery, fid: str | None, fallback: str
 # ================= КЛАВИАТУРЫ И ТЕКСТЫ =================
 def reply_main_kb(uid: int) -> ReplyKeyboardMarkup:
     rows = [
-        [KeyboardButton(text="🛒 Каталог"), KeyboardButton(text="👤 Профиль")],
-        [KeyboardButton(text="👥 Рефералка"), KeyboardButton(text="ℹ️ Инфо"), KeyboardButton(text="📕 Правила")],
-        [KeyboardButton(text="🆘 Поддержка")],
+        [KeyboardButton(text="🛍 Каталог"), KeyboardButton(text="👤 Профиль")],
+        [KeyboardButton(text="💎 Рефералка"), KeyboardButton(text="ℹ️ О магазине")],
+        [KeyboardButton(text="💬 Поддержка")],
     ]
     if uid == ADMIN_ID:
         rows[-1].append(KeyboardButton(text="⚙️ Админка"))
-    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, input_field_placeholder="Меню Bombych Store...")
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, input_field_placeholder="Навигация Bombych Store...")
 
 
 def inline_home_kb(uid: int) -> InlineKeyboardMarkup:
-    b = InlineKeyboardBuilder()
-    b.button(text="👤 Профиль", callback_data="nav_profile")
-    b.button(text="👥 Рефералка", callback_data="nav_ref")
-    b.button(text="🧶 Привязка Xbox", callback_data="nav_xbox")
-    b.button(text="ℹ️ Информация", callback_data="nav_info")
-    b.button(text="📕 Правила", callback_data="nav_rules")
-    b.button(text="🆘 Поддержка", callback_data="nav_support")
-    b.button(text="📄 Соглашение", callback_data="nav_terms")
-    b.button(text="🔒 Политика", callback_data="nav_privacy")
-    b.button(text="🛒 Каталог товаров", callback_data="nav_catalog")
-    b.adjust(2, 2, 2, 2, 1)
+    rows = [
+        [InlineKeyboardButton(text="🛍 Открыть каталог товаров", callback_data="nav_catalog")],
+        [
+            InlineKeyboardButton(text="🎮 ПК и Консоли", callback_data="nav_hub_pc"),
+            InlineKeyboardButton(text="📱 Мобильные игры", callback_data="nav_hub_mobile"),
+        ],
+        [
+            InlineKeyboardButton(text="💻 Подписки и сервисы", callback_data="nav_hub_services"),
+            InlineKeyboardButton(text=f"💎 Рефералка {REF_PERCENT}%", callback_data="nav_ref"),
+        ],
+        [
+            InlineKeyboardButton(text="👤 Личный кабинет", callback_data="nav_profile"),
+            InlineKeyboardButton(text="💬 Поддержка", callback_data="nav_support"),
+        ],
+        [InlineKeyboardButton(text="ℹ️ О магазине, гарантии и правила", callback_data="nav_info")],
+    ]
     if uid == ADMIN_ID:
-        b.row(InlineKeyboardButton(text="⚙️ Панель управления", callback_data="nav_admin"))
-    return b.as_markup()
+        rows.append([InlineKeyboardButton(text="⚙️ Панель управления", callback_data="nav_admin")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 HOME_KB_USER, HOME_KB_ADMIN = inline_home_kb(0), inline_home_kb(ADMIN_ID)
-GATE_KB = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📄 Пользовательское соглашение", callback_data="gate_terms")], [InlineKeyboardButton(text="🔒 Политика конфиденциальности", callback_data="gate_privacy")], [InlineKeyboardButton(text="✅ Принимаю условия", callback_data="legal_accept")], [InlineKeyboardButton(text="❌ Отказаться и выйти", callback_data="legal_decline")]])
-GATE_DOC_KB = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📄 Соглашение", callback_data="gate_terms"), InlineKeyboardButton(text="🔒 Политика", callback_data="gate_privacy")], [InlineKeyboardButton(text="✅ Принимаю условия", callback_data="legal_accept"), InlineKeyboardButton(text="❌ Отказаться", callback_data="legal_decline")], [InlineKeyboardButton(text="⬅️ Назад", callback_data="gate_back")]])
-INFO_KB = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📄 Соглашение", callback_data="nav_terms"), InlineKeyboardButton(text="🔒 Политика", callback_data="nav_privacy")], [InlineKeyboardButton(text="🆘 Поддержка", callback_data="nav_support"), InlineKeyboardButton(text="🛒 Каталог", callback_data="nav_catalog")], [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="nav_home")]])
-RULES_KB = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📄 Соглашение", callback_data="nav_terms"), InlineKeyboardButton(text="🔒 Политика", callback_data="nav_privacy")], [InlineKeyboardButton(text="⬅️ Назад", callback_data="nav_home"), InlineKeyboardButton(text="🛒 Каталог", callback_data="nav_catalog")]])
-LEGAL_KB = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📄 Соглашение", callback_data="nav_terms"), InlineKeyboardButton(text="🔒 Политика", callback_data="nav_privacy")], [InlineKeyboardButton(text="🆘 Поддержка", callback_data="nav_support"), InlineKeyboardButton(text="🏠 Главное меню", callback_data="nav_home")]])
-SUPPORT_KB = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"💬 Написать нам ({SUPPORT_USERNAME})", url=SUPPORT_LINK)], [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="nav_home"), InlineKeyboardButton(text="🛒 Каталог", callback_data="nav_catalog")]])
-BACK_XBOX_KB = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ В Fortnite", callback_data="nav_fortnite"), InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home")]])
+
+GATE_KB = InlineKeyboardMarkup(inline_keyboard=[
+    [InlineKeyboardButton(text="✅ Принимаю условия — Войти в магазин", callback_data="legal_accept")],
+    [
+        InlineKeyboardButton(text="📄 Соглашение", callback_data="gate_terms"),
+        InlineKeyboardButton(text="🔒 Конфиденциальность", callback_data="gate_privacy"),
+    ],
+    [InlineKeyboardButton(text="❌ Отказаться и выйти", callback_data="legal_decline")],
+])
+
+GATE_DOC_KB = InlineKeyboardMarkup(inline_keyboard=[
+    [InlineKeyboardButton(text="✅ Принимаю условия", callback_data="legal_accept")],
+    [
+        InlineKeyboardButton(text="📄 Соглашение", callback_data="gate_terms"),
+        InlineKeyboardButton(text="🔒 Политика", callback_data="gate_privacy"),
+    ],
+    [
+        InlineKeyboardButton(text="⬅️ Назад", callback_data="gate_back"),
+        InlineKeyboardButton(text="❌ Выйти", callback_data="legal_decline"),
+    ],
+])
+
+INFO_KB = InlineKeyboardMarkup(inline_keyboard=[
+    [
+        InlineKeyboardButton(text="📕 Правила магазина", callback_data="nav_rules"),
+        InlineKeyboardButton(text="🔗 Привязка Xbox", callback_data="nav_xbox"),
+    ],
+    [
+        InlineKeyboardButton(text="📄 Соглашение (PDF)", callback_data="nav_terms"),
+        InlineKeyboardButton(text="🔒 Политика (PDF)", callback_data="nav_privacy"),
+    ],
+    [
+        InlineKeyboardButton(text="💬 Поддержка", callback_data="nav_support"),
+        InlineKeyboardButton(text="🛍 Каталог", callback_data="nav_catalog"),
+    ],
+    [InlineKeyboardButton(text="🏠 Главное меню", callback_data="nav_home")],
+])
+
+RULES_KB = InlineKeyboardMarkup(inline_keyboard=[
+    [
+        InlineKeyboardButton(text="📄 Соглашение", callback_data="nav_terms"),
+        InlineKeyboardButton(text="🔒 Политика", callback_data="nav_privacy"),
+    ],
+    [
+        InlineKeyboardButton(text="⬅️ О магазине", callback_data="nav_info"),
+        InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home"),
+    ],
+])
+
+LEGAL_KB = InlineKeyboardMarkup(inline_keyboard=[
+    [
+        InlineKeyboardButton(text="📄 Соглашение", callback_data="nav_terms"),
+        InlineKeyboardButton(text="🔒 Политика", callback_data="nav_privacy"),
+    ],
+    [
+        InlineKeyboardButton(text="⬅️ О магазине", callback_data="nav_info"),
+        InlineKeyboardButton(text="🏠 Главное меню", callback_data="nav_home"),
+    ],
+])
+
+SUPPORT_KB = InlineKeyboardMarkup(inline_keyboard=[
+    [InlineKeyboardButton(text=f"💬 Написать оператору ({SUPPORT_USERNAME})", url=SUPPORT_LINK)],
+    [
+        InlineKeyboardButton(text="🛍 Каталог", callback_data="nav_catalog"),
+        InlineKeyboardButton(text="🏠 Главное меню", callback_data="nav_home"),
+    ],
+])
+
+BACK_XBOX_KB = InlineKeyboardMarkup(inline_keyboard=[
+    [
+        InlineKeyboardButton(text="🎮 Перейти в Fortnite", callback_data="nav_fortnite"),
+        InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home"),
+    ],
+])
 
 SAFE_SUPPORT_USER = html.escape(SUPPORT_USERNAME)
-GATE_TEXT = "💜 <b>Bombych Store</b>\n━━━━━━━━━━━━━━━━━━━━\n<blockquote>Чтобы начать пользоваться магазином, подтвердите согласие с <b>Пользовательским соглашением</b> и <b>Политикой конфиденциальности</b>.</blockquote>\n👇 Вы можете открыть файлы документов ниже или сразу перейти в магазин:"
-TERMS_DOC_CAPTION = "📄 <b>Пользовательское соглашение • Bombych Store</b>\n━━━━━━━━━━━━━━━━━━━━\n<blockquote>Правила оформления, оплаты и выдачи заказов (05:00–22:00 МСК), условия возврата и ответственность сторон.</blockquote>\n👆 <b>Нажмите на файл выше, чтобы открыть полный документ.</b>"
-PRIVACY_DOC_CAPTION = "🔒 <b>Политика конфиденциальности • Bombych Store</b>\n━━━━━━━━━━━━━━━━━━━━\n<blockquote>Порядок сбора, хранения и защиты данных, запрет на передачу третьим лицам и правила удаления профиля.</blockquote>\n👆 <b>Нажмите на файл выше, чтобы открыть полный документ.</b>"
-HOME_TEXT = f"💜 <b>Bombych Store • Магазин игрового доната</b>\n━━━━━━━━━━━━━━━━━━━━\n<blockquote>🎮 <b>Fortnite:</b> В-Баксы, ВБ подарком и Наборы\n🌴 <b>Новинка:</b> GTA VI для PlayStation и Xbox\n📱 <b>Игры:</b> Brawl Stars, Roblox, Genshin, Standoff 2, Clash, Free Fire, PUBG, Вирты\n💻 <b>Сервисы:</b> Telegram, Steam, Discord Nitro, ChatGPT, Spotify, ExitLag, Банки\n👥 <b>Рефералка:</b> приглашай друзей и получай <b>{REF_PERCENT}%</b> с их покупок!</blockquote>\n⏰ <b>График выдачи:</b> <code>05:00 – 22:00 (МСК)</code>\n⚡ Прием заказов — <b>24/7</b>\n\n👇 <b>Выберите нужный раздел:</b>"
-CATALOG_TEXT = "🛒 <b>Каталог • Bombych Store</b>\n━━━━━━━━━━━━━━━━━━━━\n<blockquote>🔥 <b>Выгодные цены</b> на игры, донат и подписки\n🛡 Официальное пополнение и 100% гарантия выдачи</blockquote>\n👇 <b>Выберите интересующую категорию:</b>"
-FORTNITE_TEXT = "🎮 <b>Fortnite • Bombych Store</b>\n━━━━━━━━━━━━━━━━━━━━\n<blockquote>💎 <b>В-Баксы</b> — пополнение на аккаунт\n🎁 <b>ВБ подарком</b> — скины и эмоции подарком\n📦 <b>Наборы</b> — Отряд Fortnite, стартер-паки и БП</blockquote>\n👇 <b>Выберите нужный раздел Fortnite:</b>"
-INFO_TEXT = "❗ <b>Информация • Bombych Store</b>\n━━━━━━━━━━━━━━━━━━━━\n⏰ <b>Время работы:</b> <code>05:00 — 22:00 (МСК)</code>\n\n<blockquote>Мы не сохраняем данные от ваших аккаунтов после выполнения заказа. Вся информация используется только для зачисления доната и сразу удаляется.</blockquote>"
-RULES_TEXT = "📕 <b>Правила • Bombych Store</b>\n━━━━━━━━━━━━━━━━━━━━\n<b>1. Уважение</b> — общайтесь вежливо с поддержкой.\n<b>2. Заказы</b> — прикрепляйте только действительные чеки.\n<b>3. Гарантии</b> — 100% выдача оплаченного товара."
-SUPPORT_TEXT = f"🆘 <b>Поддержка • Bombych Store</b>\n━━━━━━━━━━━━━━━━━━━━\n<blockquote>По любым вопросам — помощь с выбором, оплата, статус заказа, возврат или сотрудничество — обращайтесь к нам в Telegram.</blockquote>\n👤 <b>Контакт поддержки:</b> {SAFE_SUPPORT_USER}\n⏰ <b>Время ответа:</b> <code>05:00 – 22:00 (МСК)</code>\n\n👇 <b>Нажмите кнопку ниже, чтобы написать нам:</b>"
-XBOX_TEXT = "✅ <b>Инструкция по привязке аккаунта Xbox</b>\n━━━━━━━━━━━━━━━━━━━━\n<b>1.</b> Создайте учётную запись Microsoft (регион <b>РОССИЯ</b>, <b>18+</b>): <a href='https://www.microsoft.com/ru-ru'>microsoft.com/ru-ru</a>\n<b>2.</b> В Epic Games откройте <b>Соединения → XBOX → Подключить</b>: <a href='https://www.epicgames.com/account/connections'>epicgames.com/account/connections</a>\n<b>3.</b> Готово!"
+
+GATE_TEXT = (
+    "💜 <b>Добро пожаловать в Bombych Store</b>\n\n"
+    "<blockquote>Перед началом работы подтвердите согласие с <b>Пользовательским соглашением</b> "
+    "и <b>Политикой конфиденциальности</b> нашего магазина.</blockquote>\n\n"
+    "👇 Ознакомьтесь с документами ниже или нажмите <b>«Принимаю условия»</b>:"
+)
+
+TERMS_DOC_CAPTION = (
+    "📄 <b>Пользовательское соглашение • Bombych Store</b>\n\n"
+    "<blockquote>Условия оформления, оплаты и выдачи цифровых товаров (05:00–22:00 МСК), "
+    "правила возврата и гарантии сторон.</blockquote>\n\n"
+    "👆 <b>Нажмите на PDF-файл выше, чтобы открыть полный документ.</b>"
+)
+
+PRIVACY_DOC_CAPTION = (
+    "🔒 <b>Политика конфиденциальности • Bombych Store</b>\n\n"
+    "<blockquote>Порядок защиты персональных данных, однократное использование игровых реквизитов "
+    "и гарантия нераспространения третьим лицам.</blockquote>\n\n"
+    "👆 <b>Нажмите на PDF-файл выше, чтобы открыть полный документ.</b>"
+)
+
+HOME_TEXT = (
+    "💜 <b>Bombych Store — Магазин игрового доната и подписок</b>\n\n"
+    "<blockquote>⚡ <b>Выгодные цены:</b> скидки до <b>25%</b> на игры, валюту и зарубежные сервисы\n"
+    "🛡 <b>Безопасность:</b> 100% официальное пополнение с гарантией выдачи\n"
+    f"💎 <b>Партнёрка:</b> получайте <b>{REF_PERCENT}%</b> на баланс с покупок друзей</blockquote>\n\n"
+    "🕒 <b>Выдача заказов:</b> <code>05:00 – 22:00 (МСК)</code>  •  Приём <b>24/7</b>\n"
+    "👇 <b>Выберите нужный раздел:</b>"
+)
+
+CATALOG_TEXT = (
+    "🛍 <b>Каталог товаров • Bombych Store</b>\n\n"
+    "<blockquote>🎮 <b>ПК и Консоли</b> — Fortnite, GTA VI, Steam, PUBG, Вирты\n"
+    "📱 <b>Мобильные игры</b> — Brawl Stars, Clash, Roblox, Genshin, Standoff 2, Free Fire\n"
+    "💻 <b>Сервисы и Банки</b> — Telegram, Discord Nitro, ChatGPT, Spotify, ExitLag</blockquote>\n\n"
+    "👇 <b>Выберите направление или популярный раздел:</b>"
+)
+
+ALL_CATS_TEXT = (
+    "📋 <b>Все категории магазина • Bombych Store</b>\n\n"
+    "<blockquote>Полный перечень всех 19 игровых и цифровых разделов магазина.</blockquote>\n\n"
+    "👇 <b>Нажмите на нужную категорию:</b>"
+)
+
+HUB_PC_TEXT = (
+    "🎮 <b>Игры для ПК и Консолей • Bombych Store</b>\n\n"
+    "<blockquote>Пополнение баланса Steam, лицензионные издания GTA VI, G-Coin для PUBG, "
+    "вирты на RP-серверы и полный каталог Fortnite.</blockquote>\n\n"
+    "👇 <b>Выберите игру:</b>"
+)
+
+HUB_MOBILE_TEXT = (
+    "📱 <b>Мобильные игры • Bombych Store</b>\n\n"
+    "<blockquote>Моментальное зачисление валюты и пропусков по вашему UID, игровому ID или Supercell ID "
+    "без риска для аккаунта.</blockquote>\n\n"
+    "👇 <b>Выберите мобильную игру:</b>"
+)
+
+HUB_SERVICES_TEXT = (
+    "💻 <b>Подписки, ИИ и Банки • Bombych Store</b>\n\n"
+    "<blockquote>Telegram Premium и Stars по @username, Discord Nitro, ChatGPT Plus, Spotify, "
+    "ключи ExitLag и зарубежные платёжные кабинеты.</blockquote>\n\n"
+    "👇 <b>Выберите нужный сервис:</b>"
+)
+
+FORTNITE_TEXT = (
+    "🎮 <b>Fortnite • Bombych Store</b>\n\n"
+    "<blockquote>💎 <b>В-Баксы</b> — официальное пополнение на ваш аккаунт\n"
+    "🎁 <b>Подарки FN</b> — любые скины, кирки и эмоции из магазина\n"
+    "📦 <b>Наборы и Отряд</b> — подписка Fortnite Crew, БП и стартер-паки</blockquote>\n\n"
+    "👇 <b>Выберите категорию Fortnite:</b>"
+)
+
+INFO_TEXT = (
+    "ℹ️ <b>О магазине и гарантиях • Bombych Store</b>\n\n"
+    "🕒 <b>График выдачи заказов:</b> <code>05:00 – 22:00 (МСК)</code>\n"
+    "⚡ <b>Приём заявок в боте:</b> <code>круглосуточно (24/7)</code>\n\n"
+    "<blockquote>🛡 <b>100% безопасность аккаунта:</b> все пополнения выполняются официальными методами. "
+    "Временные данные доступа используются однократно только для зачисления товара и удаляются сразу после выдачи.</blockquote>\n\n"
+    "👇 <b>Полезные инструкции и официальные документы:</b>"
+)
+
+RULES_TEXT = (
+    "📕 <b>Правила сервиса • Bombych Store</b>\n\n"
+    "<blockquote><b>1. Взаимное уважение</b> — вежливое общение со службой поддержки ускоряет решение любого вопроса.\n\n"
+    "<b>2. Проверка реквизитов</b> — внимательно указывайте свой игровой ID, UID, @username и точную сумму перевода.\n\n"
+    "<b>3. Подлинность чеков</b> — отправляйте только реальные скриншоты оплаты; попытки обмана ведут к блокировке.\n\n"
+    "<b>4. 100% гарантия</b> — каждый оплаченный заказ гарантированно выполняется либо оформляется полный возврат.</blockquote>"
+)
+
+SUPPORT_TEXT = (
+    "💬 <b>Служба поддержки • Bombych Store</b>\n\n"
+    "<blockquote>Поможем подобрать товар, подскажем по привязке аккаунта, проверим статус оплаты "
+    "и ответим на любые вопросы по сотрудничеству.</blockquote>\n\n"
+    f"👤 <b>Оператор поддержки:</b> {SAFE_SUPPORT_USER}\n"
+    "🕒 <b>Время ответа:</b> <code>05:00 – 22:00 (МСК)</code>\n\n"
+    "👇 <b>Нажмите кнопку ниже, чтобы открыть диалог:</b>"
+)
+
+XBOX_TEXT = (
+    "🔗 <b>Привязка аккаунта Xbox к Epic Games</b>\n\n"
+    "<blockquote><b>Шаг 1.</b> Создайте профиль Microsoft (укажите регион <b>Россия</b> и возраст <b>18+</b>):\n"
+    "🌐 <a href='https://www.microsoft.com/ru-ru'>microsoft.com/ru-ru</a>\n\n"
+    "<b>Шаг 2.</b> Авторизуйтесь в Epic Games, откройте <b>Учётная запись → Соединения → Xbox</b> и нажмите <b>Подключить</b>:\n"
+    "🌐 <a href='https://www.epicgames.com/account/connections'>epicgames.com/account/connections</a>\n\n"
+    "<b>Шаг 3.</b> Готово! Теперь вы можете заказывать В-Баксы и наборы Fortnite.</blockquote>"
+)
+
+
+def _build_invoice_caption(oid: int, prod_name: str, price: float, method: str) -> str:
+    header = (
+        f"🧾 <b>Счёт на оплату • Заказ #{oid}</b>\n\n"
+        f"💎 <b>Товар:</b> {html.escape(prod_name)}\n"
+        f"💰 <b>Сумма к оплате:</b> <b><code>{price:.0f}</code> ₽</b>\n\n"
+    )
+    if method == "da":
+        body = (
+            "🧡 <b>Способ оплаты: DonationAlerts</b>\n"
+            "<blockquote>1. Нажмите <b>«🧡 Перейти к оплате»</b> ниже.\n"
+            f"2. Введите точную сумму: <code>{price:.0f}</code> ₽\n"
+            f"3. В комментарии к донату укажите: <code>Заказ #{oid}</code>\n"
+            "4. После оплаты нажмите <b>«📸 Отправить чек»</b>.</blockquote>"
+        )
+    else:
+        body = (
+            "💎 <b>Способ оплаты: Криптовалюта (TON / USDT)</b>\n"
+            "<blockquote>🌐 <b>Сеть:</b> TON (The Open Network)\n"
+            f"👛 <b>Кошелёк:</b> <code>{TON_WALLET}</code>\n"
+            f"💵 <b>Эквивалент:</b> <code>{price:.0f}</code> ₽ по текущему курсу</blockquote>\n\n"
+            "📌 Нажмите на адрес кошелька выше, чтобы скопировать его в 1 касание.\n"
+            "После перевода нажмите <b>«📸 Отправить чек»</b>."
+        )
+    return header + body
+
+
+def _build_invoice_kb(oid: int, pid: int, cid: int, method: str) -> InlineKeyboardMarkup:
+    rows = []
+    if method == "da":
+        rows.append([InlineKeyboardButton(text="🧡 Перейти к оплате (DonationAlerts)", url=DONATIONALERTS_URL)])
+    rows.append([InlineKeyboardButton(text="📸 Я оплатил — Отправить чек", callback_data=f"sendcheck_{oid}_{pid}_{method}")])
+    rows.append([
+        InlineKeyboardButton(text="⬅️ Способ оплаты", callback_data=f"prod_{pid}"),
+        InlineKeyboardButton(text="❌ Отмена", callback_data=f"cat_{cid}"),
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 # ================= MIDDLEWARE (СОГЛАСИЕ + АНТИ-ДАБЛКЛИК) =================
@@ -1123,7 +2236,7 @@ class TermsGateMiddleware(BaseMiddleware):
         if isinstance(event, CallbackQuery):
             if (event.data or "") in {"legal_accept", "legal_decline", "gate_terms", "gate_privacy", "gate_back"}:
                 return await handler(event, data)
-            await _quick_answer(event, "Сначала подтвердите согласие с Соглашением и Политикой.", show_alert=True)
+            await _quick_answer(event, "Сначала подтвердите согласие с условиями магазина.", show_alert=True)
             await show_screen(event, "main.jpg", GATE_TEXT, GATE_KB, answer_cb=False)
             return None
         return await handler(event, data)
@@ -1157,7 +2270,7 @@ async def cb_legal_accept(call: CallbackQuery, state: FSMContext):
     msg = call.message
     if msg:
         LAST_SCREEN_TAG.pop((msg.chat.id, msg.message_id), None)
-        await msg.answer("💜 <b>Добро пожаловать в официальный магазин Bombych Store!</b>", reply_markup=reply_main_kb(call.from_user.id), request_timeout=REQ_TIMEOUT)
+        await msg.answer("💜 <b>Добро пожаловать в Bombych Store!</b> Быстрое меню закреплено внизу 👇", reply_markup=reply_main_kb(call.from_user.id), request_timeout=REQ_TIMEOUT)
         await _send_fresh_photo(msg, "main.jpg", HOME_TEXT, HOME_KB_ADMIN if call.from_user.id == ADMIN_ID else HOME_KB_USER)
         asyncio.create_task(_safe_delete(msg))
 
@@ -1170,7 +2283,7 @@ async def cb_legal_decline(call: CallbackQuery, state: FSMContext):
     msg = call.message
     if msg:
         LAST_SCREEN_TAG.pop((msg.chat.id, msg.message_id), None)
-        await msg.answer("🚪 <b>Вы вышли из Bombych Store.</b>\nЧтобы вернуться — нажмите /start.", reply_markup=ReplyKeyboardRemove(), request_timeout=REQ_TIMEOUT)
+        await msg.answer("🚪 <b>Вы вышли из Bombych Store.</b>\nЧтобы вернуться в любое время — нажмите /start.", reply_markup=ReplyKeyboardRemove(), request_timeout=REQ_TIMEOUT)
         asyncio.create_task(_safe_delete(msg))
 
 
@@ -1196,7 +2309,7 @@ async def cmd_start(message: Message, state: FSMContext):
     if message.from_user.id not in ACCEPTED_USERS:
         await _send_fresh_photo(message, "main.jpg", GATE_TEXT, GATE_KB)
         return
-    await message.answer("💜 <b>Добро пожаловать в официальный магазин Bombych Store!</b>", reply_markup=reply_main_kb(message.from_user.id), request_timeout=REQ_TIMEOUT)
+    await message.answer("💜 <b>Bombych Store</b> — быстрое меню обновлено 👇", reply_markup=reply_main_kb(message.from_user.id), request_timeout=REQ_TIMEOUT)
     await show_screen(message, "main.jpg", HOME_TEXT, HOME_KB_ADMIN if message.from_user.id == ADMIN_ID else HOME_KB_USER)
 
 
@@ -1207,7 +2320,7 @@ async def cb_home(call: CallbackQuery, state: FSMContext):
 
 
 @router.message(Command("catalog"))
-@router.message(F.text == "🛒 Каталог")
+@router.message(F.text.in_({"🛍 Каталог", "🛒 Каталог"}))
 async def msg_catalog(m: Message, state: FSMContext):
     await state.clear()
     await show_screen(m, "catalog.jpg", CATALOG_TEXT, RAM_CATALOG_KB)
@@ -1219,6 +2332,30 @@ async def cb_catalog(c: CallbackQuery, state: FSMContext):
     await show_screen(c, "catalog.jpg", CATALOG_TEXT, RAM_CATALOG_KB)
 
 
+@router.callback_query(F.data == "nav_catalog_all")
+async def cb_catalog_all(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await show_screen(c, "catalog.jpg", ALL_CATS_TEXT, RAM_ALL_CATS_KB)
+
+
+@router.callback_query(F.data == "nav_hub_pc")
+async def cb_hub_pc(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await show_screen(c, "hub_pc.jpg", HUB_PC_TEXT, RAM_HUB_PC_KB)
+
+
+@router.callback_query(F.data == "nav_hub_mobile")
+async def cb_hub_mobile(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await show_screen(c, "hub_mobile.jpg", HUB_MOBILE_TEXT, RAM_HUB_MOBILE_KB)
+
+
+@router.callback_query(F.data == "nav_hub_services")
+async def cb_hub_services(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await show_screen(c, "hub_services.jpg", HUB_SERVICES_TEXT, RAM_HUB_SERVICES_KB)
+
+
 @router.callback_query(F.data == "nav_fortnite")
 async def cb_fortnite(c: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -1226,7 +2363,7 @@ async def cb_fortnite(c: CallbackQuery, state: FSMContext):
 
 
 @router.message(Command("info"))
-@router.message(F.text.in_({"ℹ️ Инфо", "ℹ️ Информация"}))
+@router.message(F.text.in_({"ℹ️ О магазине", "ℹ️ Инфо", "ℹ️ Информация"}))
 async def msg_info(m: Message, state: FSMContext):
     await state.clear()
     await show_screen(m, "info.jpg", INFO_TEXT, INFO_KB)
@@ -1276,7 +2413,7 @@ async def cb_privacy(c: CallbackQuery, state: FSMContext):
 
 
 @router.message(Command("xbox"))
-@router.message(F.text.in_({"🧶 Привязка", "🧶 Привязка Xbox"}))
+@router.message(F.text.in_({"🔗 Привязка Xbox", "🧶 Привязка", "🧶 Привязка Xbox"}))
 async def msg_xbox(m: Message, state: FSMContext):
     await state.clear()
     await show_screen(m, "xbox.jpg", XBOX_TEXT, BACK_XBOX_KB)
@@ -1289,7 +2426,7 @@ async def cb_xbox(c: CallbackQuery, state: FSMContext):
 
 
 @router.message(Command("support"))
-@router.message(F.text == "🆘 Поддержка")
+@router.message(F.text.in_({"💬 Поддержка", "🆘 Поддержка"}))
 async def cmd_support(m: Message, state: FSMContext):
     await state.clear()
     await show_screen(m, "support.jpg", SUPPORT_TEXT, SUPPORT_KB)
@@ -1311,25 +2448,28 @@ async def build_ref_view(user):
             invited = (await cur.fetchone())[0]
     bal, earned = row if row else (0.0, 0.0)
     link = f"https://t.me/{BOT_USERNAME}?start=ref_{user.id}"
-    share_url = f"https://t.me/share/url?url={urllib.parse.quote(link)}&text={urllib.parse.quote('🔥 Выгодный донат в игры и подписки в Bombych Store! Заходи по моей ссылке:')}"
+    share_url = f"https://t.me/share/url?url={urllib.parse.quote(link)}&text={urllib.parse.quote('💜 Выгодный донат в игры и подписки со скидками в Bombych Store! Заходи по моей ссылке:')}"
     text = (
-        f"👥 <b>Реферальная программа • {REF_PERCENT}% с покупок</b>\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"<blockquote>Приглашайте друзей по своей ссылке и получайте <b>{REF_PERCENT}%</b> на баланс с каждого их оплаченного заказа!</blockquote>\n"
-        f"🔗 <b>Ваша ссылка</b> (нажмите, чтобы скопировать):\n<code>{link}</code>\n\n"
-        f"👤 <b>Приглашено друзей:</b> <code>{invited} чел.</code>\n"
-        f"💸 <b>Заработано всего:</b> <code>{earned:.0f} ₽</code>\n"
-        f"💰 <b>Текущий баланс:</b> <code>{bal:.0f} ₽</code>"
+        f"💎 <b>Партнёрская программа • {REF_PERCENT}% с покупок</b>\n\n"
+        f"<blockquote>Приглашайте друзей по личной ссылке и получайте <b>{REF_PERCENT}%</b> "
+        f"на баланс с каждого их выполненного заказа без ограничений!</blockquote>\n\n"
+        f"🔗 <b>Ваша ссылка</b> <i>(нажмите, чтобы скопировать)</i>:\n<code>{link}</code>\n\n"
+        f"<blockquote>👥 <b>Приглашено друзей:</b> <code>{invited} чел.</code>\n"
+        f"📈 <b>Заработано всего:</b> <code>{earned:.0f} ₽</code>\n"
+        f"💰 <b>Доступный баланс:</b> <code>{bal:.0f} ₽</code></blockquote>"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📤 Поделиться с другом", url=share_url)],
-        [InlineKeyboardButton(text="👤 Профиль", callback_data="nav_profile"), InlineKeyboardButton(text="🏠 Главное меню", callback_data="nav_home")]
+        [InlineKeyboardButton(text="📤 Поделиться ссылкой с другом", url=share_url)],
+        [
+            InlineKeyboardButton(text="👤 Личный кабинет", callback_data="nav_profile"),
+            InlineKeyboardButton(text="🏠 Главное меню", callback_data="nav_home"),
+        ],
     ])
     return text, kb
 
 
 @router.message(Command("ref"))
-@router.message(F.text == "👥 Рефералка")
+@router.message(F.text.in_({"💎 Рефералка", "👥 Рефералка"}))
 async def msg_ref(m: Message, state: FSMContext):
     await state.clear()
     t, kb = await build_ref_view(m.from_user)
@@ -1351,11 +2491,35 @@ async def build_profile_view(user):
         async with DB_CONN.execute("SELECT COUNT(*), COALESCE(SUM(price), 0) FROM orders WHERE user_id = ? AND status = 'completed'", (user.id,)) as cur:
             done_cnt, spent = await cur.fetchone()
     bal, joined = row if row else (0.0, datetime.now().strftime("%d.%m.%Y"))
-    role = "Основатель ♦" if user.id == ADMIN_ID else ("VIP Покупатель 👑" if done_cnt >= 5 else ("Покупатель 💲" if done_cnt > 0 else "Клиент 🛴"))
-    text = f"👤 <b>Личный кабинет • {html.escape(user.first_name or 'Гость')}</b>\n━━━━━━━━━━━━━━━━━━━━\n🆔 <b>Ваш ID:</b> <code>{user.id}</code>\n🎭 <b>Статус:</b> <b>{role}</b>\n📅 <b>Дата регистрации:</b> <code>{joined}</code>\n\n<blockquote>💰 <b>Баланс:</b> <code>{bal:.0f} ₽</code>\n📦 <b>Выполнено заказов:</b> <code>{done_cnt} шт.</code>\n💎 <b>Сумма покупок:</b> <code>{spent:.0f} ₽</code></blockquote>"
+    if user.id == ADMIN_ID:
+        role = "👑 Основатель"
+    elif done_cnt >= 10:
+        role = "💎 Легенда Bombych"
+    elif done_cnt >= 5:
+        role = "🔥 VIP Покупатель"
+    elif done_cnt >= 1:
+        role = "⚡ Постоянный клиент"
+    else:
+        role = "🎮 Участник"
+
+    text = (
+        f"👤 <b>Личный кабинет • {html.escape(user.first_name or 'Гость')}</b>\n\n"
+        f"🆔 <b>Ваш ID:</b> <code>{user.id}</code>\n"
+        f"🏆 <b>Статус:</b> <b>{role}</b>\n"
+        f"📅 <b>С нами с:</b> <code>{joined}</code>\n\n"
+        f"<blockquote>💰 <b>Бонусный баланс:</b> <code>{bal:.0f} ₽</code>\n"
+        f"📦 <b>Выполнено заказов:</b> <code>{done_cnt} шт.</code>\n"
+        f"💎 <b>Сумма покупок:</b> <code>{spent:.0f} ₽</code></blockquote>"
+    )
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📦 Мои заказы", callback_data="my_orders"), InlineKeyboardButton(text="👥 Рефералка", callback_data="nav_ref")],
-        [InlineKeyboardButton(text="🛒 В каталог", callback_data="nav_catalog"), InlineKeyboardButton(text="⬅️ Меню", callback_data="nav_home")]
+        [
+            InlineKeyboardButton(text="📦 Мои заказы", callback_data="my_orders"),
+            InlineKeyboardButton(text=f"💎 Рефералка {REF_PERCENT}%", callback_data="nav_ref"),
+        ],
+        [
+            InlineKeyboardButton(text="🛍 Каталог", callback_data="nav_catalog"),
+            InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home"),
+        ],
     ])
     return text, kb
 
@@ -1381,13 +2545,26 @@ async def cb_my_orders(c: CallbackQuery, state: FSMContext):
     async with DB_LOCK:
         async with DB_CONN.execute("SELECT id, product_name, price, status FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 8", (c.from_user.id,)) as cur:
             rows = await cur.fetchall()
-    st_map = {"pending": "⏳ Ожидает оплаты", "checking": "🔎 На проверке", "completed": "✅ Выдан", "rejected": "❌ Отклонен"}
-    body = "\n".join(f"• <b>#{o}</b> | {html.escape(p)} (<b>{pr:.0f}₽</b>) — {st_map.get(s, s)}" for o, p, pr, s in rows) if rows else "<i>У вас пока нет заказов.</i>"
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Профиль", callback_data="nav_profile"), InlineKeyboardButton(text="🛒 Каталог", callback_data="nav_catalog")]])
-    await show_screen(c, "profile.jpg", f"📦 <b>История заказов</b>\n━━━━━━━━━━━━━━━━━━━━\n{body}", kb)
+    st_map = {
+        "pending": "⏳ Ожидает оплаты",
+        "checking": "🔎 На проверке",
+        "completed": "✅ Выдан",
+        "rejected": "❌ Отклонён",
+    }
+    if rows:
+        body = "<blockquote>" + "\n".join(f"▫️ <b>#{o}</b> • {html.escape(p)} (<b>{pr:.0f}₽</b>) — {st_map.get(s, s)}" for o, p, pr, s in rows) + "</blockquote>"
+    else:
+        body = "<blockquote><i>У вас пока нет оформленных заказов. Откройте каталог, чтобы выбрать первый товар!</i></blockquote>"
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="⬅️ В кабинет", callback_data="nav_profile"),
+            InlineKeyboardButton(text="🛍 В каталог", callback_data="nav_catalog"),
+        ]
+    ])
+    await show_screen(c, "profile.jpg", f"📦 <b>История последних заказов</b>\n\n{body}", kb)
 
 
-# ================= КАТЕГОРИИ, ТОВАРЫ И ОПЛАТА =================
+# ================= КАТЕГОРИИ, КАРТОЧКИ ТОВАРОВ И ОПЛАТА =================
 @router.callback_query(F.data.startswith("cat_"))
 async def cb_category(c: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -1405,20 +2582,42 @@ async def cb_product(c: CallbackQuery, state: FSMContext):
     if not prod:
         return await _quick_answer(c, "Товар не найден", show_alert=True)
     cat = RAM_CATS[prod["category_id"]]
-    cap = f"🛍 <b>Оформление заказа</b>\n━━━━━━━━━━━━━━━━━━━━\n📂 Категория: <b>{cat['full_title']}</b>\n💎 Товар: <b>{html.escape(prod['full_name'])}</b>\n💰 Стоимость: <s>{prod['old_price']:.0f} ₽</s> <b><code>{prod['price']:.0f} ₽</code></b>\n\n<blockquote>{cat['description']}</blockquote>\n👇 <b>Выберите удобный способ оплаты:</b>"
-    b = InlineKeyboardBuilder()
-    b.button(text="🧡 DonationAlerts", callback_data=f"pay_da_{pid}")
-    b.button(text="🪙 Криптовалюта", callback_data=f"pay_crypto_{pid}")
-    b.button(text="💳 СБП / Карта", callback_data="pay_sbp_soon")
-    b.button(text="⬅️ Назад", callback_data=f"cat_{prod['category_id']}")
-    b.button(text="🎮 Fortnite" if prod["category_id"] in FORTNITE_CAT_IDS else "🛒 Каталог", callback_data="nav_fortnite" if prod["category_id"] in FORTNITE_CAT_IDS else "nav_catalog")
-    b.adjust(2, 1, 2)
-    await show_screen(c, prod["image_name"], cap, b.as_markup())
+
+    old_p, cur_p = prod["old_price"], prod["price"]
+    if old_p > cur_p:
+        disc_pct = int(round((1.0 - cur_p / old_p) * 100))
+        saved = old_p - cur_p
+        price_block = (
+            f"💰 <b>Цена:</b> <s>{old_p:.0f} ₽</s>  <b><code>{cur_p:.0f} ₽</code></b>\n"
+            f"🔥 <b>Выгода:</b> <code>−{disc_pct}%</code> <i>(экономия {saved:.0f} ₽)</i>\n"
+        )
+    else:
+        price_block = f"💰 <b>Цена:</b> <b><code>{cur_p:.0f} ₽</code></b>\n"
+
+    cap = (
+        f"🛍 <b>Оформление заказа</b>\n\n"
+        f"📂 <b>Раздел:</b> {cat['full_title']}\n"
+        f"💎 <b>Позиция:</b> <b>{html.escape(prod['full_name'])}</b>\n"
+        f"{price_block}"
+        f"🕒 <b>Выдача:</b> <code>05:00 – 22:00 (МСК)</code>\n\n"
+        f"<blockquote>{cat['description']}</blockquote>\n\n"
+        f"👇 <b>Выберите удобный способ оплаты:</b>"
+    )
+    _, hub_cb = _parent_hub_back(prod["category_id"])
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🧡 Оплатить через DonationAlerts", callback_data=f"pay_da_{pid}")],
+        [InlineKeyboardButton(text="💎 Криптовалюта (TON / USDT)", callback_data=f"pay_crypto_{pid}")],
+        [
+            InlineKeyboardButton(text="⬅️ К позициям", callback_data=f"cat_{prod['category_id']}"),
+            InlineKeyboardButton(text="🏠 В меню", callback_data="nav_home" if hub_cb == "nav_catalog" else hub_cb),
+        ],
+    ])
+    await show_screen(c, prod["image_name"], cap, kb)
 
 
 @router.callback_query(F.data == "pay_sbp_soon")
 async def cb_sbp_soon(c: CallbackQuery):
-    await _quick_answer(c, "⏳ Оплата по СБП скоро появится! Сейчас доступны DonationAlerts и Криптовалюта (TON).", show_alert=True)
+    await _quick_answer(c, "Сейчас доступны DonationAlerts и Криптовалюта (TON / USDT).", show_alert=True)
 
 
 @router.callback_query(F.data.startswith(("pay_da_", "pay_crypto_")))
@@ -1432,24 +2631,37 @@ async def cb_pay(c: CallbackQuery, state: FSMContext):
     await register_user(c.from_user)
     m_name = "DonationAlerts" if method == "da" else "Криптовалюта (TON)"
     async with DB_LOCK:
-        async with DB_CONN.execute("INSERT INTO orders (user_id, product_name, price, pay_method, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)", (c.from_user.id, prod["full_name"], prod["price"], m_name, datetime.now().strftime("%d.%m.%Y %H:%M"))) as cur:
+        async with DB_CONN.execute(
+            "INSERT INTO orders (user_id, product_name, price, pay_method, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
+            (c.from_user.id, prod["full_name"], prod["price"], m_name, datetime.now().strftime("%d.%m.%Y %H:%M")),
+        ) as cur:
             oid = cur.lastrowid
         await DB_CONN.commit()
-    await state.update_data(order_id=oid, fname=prod["full_name"], price=prod["price"], pid=pid)
-    cap = f"🧾 <b>Счет на оплату • Заказ #{oid}</b>\n━━━━━━━━━━━━━━━━━━━━\n💎 Товар: <b>{html.escape(prod['full_name'])}</b>\n💰 К оплате: <b><code>{prod['price']:.0f} ₽</code></b>\n\n{PAYMENT_DA_TEXT if method == 'da' else PAYMENT_CRYPTO_TEXT}"
-    btns = []
-    if method == "da":
-        btns.append([InlineKeyboardButton(text="🧡 Перейти к оплате (DonationAlerts)", url=DONATIONALERTS_URL)])
-    btns.append([InlineKeyboardButton(text="📸 Отправить чек", callback_data=f"sendcheck_{oid}_{pid}")])
-    btns.append([InlineKeyboardButton(text="⬅️ Назад", callback_data=f"prod_{pid}"), InlineKeyboardButton(text="❌ Отмена", callback_data=f"cat_{prod['category_id']}")])
-    await show_screen(c, prod["image_name"], cap, InlineKeyboardMarkup(inline_keyboard=btns), answer_cb=False)
+    await state.update_data(order_id=oid, fname=prod["full_name"], price=prod["price"], pid=pid, method=method)
+    cap = _build_invoice_caption(oid, prod["full_name"], prod["price"], method)
+    kb = _build_invoice_kb(oid, pid, prod["category_id"], method)
+    await show_screen(c, prod["image_name"], cap, kb, answer_cb=False)
+
+
+@router.callback_query(F.data.startswith("invoice_"))
+async def cb_return_invoice(c: CallbackQuery, state: FSMContext):
+    parts = c.data.split("_")
+    oid, pid = int(parts[1]), int(parts[2])
+    method = parts[3] if len(parts) > 3 else "da"
+    await state.clear()
+    prod = RAM_PRODS.get(pid)
+    if not prod:
+        return await cb_catalog(c, state)
+    cap = _build_invoice_caption(oid, prod["full_name"], prod["price"], method)
+    kb = _build_invoice_kb(oid, pid, prod["category_id"], method)
+    await show_screen(c, prod["image_name"], cap, kb)
 
 
 @router.callback_query(F.data.startswith("sendcheck_"))
 async def cb_sendcheck(c: CallbackQuery, state: FSMContext):
-    asyncio.create_task(_quick_answer(c))
     parts = c.data.split("_")
     oid, pid = int(parts[1]), int(parts[2])
+    method = parts[3] if len(parts) > 3 else "da"
     data = await state.get_data()
     fname, price = data.get("fname"), data.get("price")
     if not fname or price is None:
@@ -1458,10 +2670,26 @@ async def cb_sendcheck(c: CallbackQuery, state: FSMContext):
                 row = await cur.fetchone()
         if row:
             fname, price = row
-    await state.update_data(order_id=oid, fname=fname or "Товар", price=price or 0, pid=pid)
+    prod = RAM_PRODS.get(pid)
+    img_name = prod["image_name"] if prod else "main.jpg"
+
+    await state.update_data(order_id=oid, fname=fname or "Товар", price=price or 0, pid=pid, method=method)
     await state.set_state(OrderFlow.waiting_receipt)
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ К товару", callback_data=f"prod_{pid}"), InlineKeyboardButton(text="❌ Отмена", callback_data="nav_home")]])
-    await c.message.answer(f"📸 <b>Прикрепите скриншот или файл чека по заказу #{oid}.</b>\n<i>В подписи укажите игровой ID, UID, тег или почту.</i>", reply_markup=kb, request_timeout=REQ_TIMEOUT)
+
+    cap = (
+        f"📸 <b>Отправка чека • Заказ #{oid}</b>\n\n"
+        f"💎 <b>Товар:</b> {html.escape(str(fname or 'Товар'))}\n"
+        f"💰 <b>Сумма:</b> <code>{float(price or 0):.0f} ₽</code>\n\n"
+        f"<blockquote>Пришлите в чат <b>скриншот или файл чека</b> об оплате.\n"
+        f"✏️ В подписи к фото укажите данные для выдачи: <b>игровой ID, UID, @username или почту</b>.</blockquote>"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="⬅️ Назад к реквизитам", callback_data=f"invoice_{oid}_{pid}_{method}"),
+            InlineKeyboardButton(text="❌ Отмена", callback_data="nav_home"),
+        ]
+    ])
+    await show_screen(c, img_name, cap, kb)
 
 
 @router.message(OrderFlow.waiting_receipt, F.photo | F.document)
@@ -1472,8 +2700,20 @@ async def receive_receipt(m: Message, state: FSMContext, bot: Bot):
     async with DB_LOCK:
         await DB_CONN.execute("UPDATE orders SET status = 'checking' WHERE id = ?", (oid,))
         await DB_CONN.commit()
-    adm_kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="✅ Выдать заказ", callback_data=f"adm_ok_{oid}_{m.from_user.id}"), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"adm_no_{oid}_{m.from_user.id}")]])
-    adm_cap = f"🔔 <b>Новый чек • Заказ #{oid}</b>\n━━━━━━━━━━━━━━━━━━━━\n👤 Клиент: @{html.escape(m.from_user.username or 'без_ника')} (<code>{m.from_user.id}</code>)\n💎 Товар: <b>{html.escape(str(fname))}</b>\n💰 Сумма: <b>{price:.0f} ₽</b>\n💬 Комментарий: <blockquote>{html.escape(m.caption or 'Без комментария')}</blockquote>"
+
+    adm_kb = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="✅ Выдать заказ", callback_data=f"adm_ok_{oid}_{m.from_user.id}"),
+            InlineKeyboardButton(text="❌ Отклонить", callback_data=f"adm_no_{oid}_{m.from_user.id}"),
+        ]
+    ])
+    adm_cap = (
+        f"🔔 <b>Новый чек • Заказ #{oid}</b>\n\n"
+        f"👤 <b>Клиент:</b> @{html.escape(m.from_user.username or 'без_ника')} (<code>{m.from_user.id}</code>)\n"
+        f"💎 <b>Товар:</b> {html.escape(str(fname))}\n"
+        f"💰 <b>Сумма:</b> <b>{float(price):.0f} ₽</b>\n"
+        f"💬 <b>Реквизиты / комментарий:</b>\n<blockquote>{html.escape(m.caption or 'Без комментария')}</blockquote>"
+    )
     try:
         if m.photo:
             await bot.send_photo(ADMIN_ID, m.photo[-1].file_id, caption=adm_cap, reply_markup=adm_kb, request_timeout=REQ_TIMEOUT)
@@ -1481,13 +2721,29 @@ async def receive_receipt(m: Message, state: FSMContext, bot: Bot):
             await bot.send_document(ADMIN_ID, m.document.file_id, caption=adm_cap, reply_markup=adm_kb, request_timeout=REQ_TIMEOUT)
     except Exception as e:
         logging.error(f"Ошибка пересылки чека #{oid}: {e}")
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📦 Мои заказы", callback_data="my_orders"), InlineKeyboardButton(text="🏠 Главное меню", callback_data="nav_home")]])
-    await m.answer(f"✅ <b>Чек по заказу #{oid} отправлен на проверку!</b>", reply_markup=kb, request_timeout=REQ_TIMEOUT)
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="📦 Мои заказы", callback_data="my_orders"),
+            InlineKeyboardButton(text="🏠 Главное меню", callback_data="nav_home"),
+        ]
+    ])
+    await m.answer(
+        f"✅ <b>Чек по заказу #{oid} принят на проверку!</b>\n\n"
+        f"<blockquote>Статус заказа: <b>🔎 На проверке</b>.\n"
+        f"Мы уведомим вас сразу после подтверждения оплаты (выдача с 05:00 до 22:00 МСК).</blockquote>",
+        reply_markup=kb,
+        request_timeout=REQ_TIMEOUT,
+    )
 
 
 @router.message(OrderFlow.waiting_receipt)
 async def wrong_receipt(m: Message):
-    await m.answer("⚠️ Отправьте <b>скриншот, фото или файл</b> чека.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="❌ Отмена", callback_data="nav_home")]]), request_timeout=REQ_TIMEOUT)
+    await m.answer(
+        "⚠️ Пожалуйста, прикрепите <b>изображение (скриншот) или PDF-файл</b> чека об оплате.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="❌ Отмена", callback_data="nav_home")]]),
+        request_timeout=REQ_TIMEOUT,
+    )
 
 
 # ================= АДМИН-ПАНЕЛЬ, УЧАСТНИКИ И ВЫПЛАТА 25% =================
@@ -1513,12 +2769,22 @@ async def cb_adm_ok(c: CallbackQuery, bot: Bot):
                     await DB_CONN.execute("UPDATE orders SET ref_paid = 1 WHERE id = ?", (oid,))
         await DB_CONN.commit()
     try:
-        await bot.send_message(uid, f"🎉 <b>Оплата по заказу #{oid} подтверждена!</b>\nЗаказ принят к выдаче. Спасибо за покупку в <b>Bombych Store</b>!", request_timeout=REQ_TIMEOUT)
+        await bot.send_message(
+            uid,
+            f"🎉 <b>Оплата по заказу #{oid} подтверждена!</b>\n"
+            f"Заказ передан на выдачу. Спасибо, что выбираете <b>Bombych Store</b>! 💜",
+            request_timeout=REQ_TIMEOUT,
+        )
     except Exception:
         pass
     if ref_uid and reward > 0:
         try:
-            await bot.send_message(ref_uid, f"💸 <b>Реферальный бонус +{reward} ₽!</b>\nВаш друг оплатил заказ, и вам начислено <b>{REF_PERCENT}%</b> на баланс.", request_timeout=REQ_TIMEOUT)
+            await bot.send_message(
+                ref_uid,
+                f"💎 <b>Реферальное начисление +{reward} ₽!</b>\n"
+                f"Ваш друг совершил покупку — вам зачислено <b>{REF_PERCENT}%</b> на баланс.",
+                request_timeout=REQ_TIMEOUT,
+            )
         except Exception:
             pass
     try:
@@ -1538,7 +2804,12 @@ async def cb_adm_no(c: CallbackQuery, bot: Bot):
         await DB_CONN.execute("UPDATE orders SET status = 'rejected' WHERE id = ?", (oid,))
         await DB_CONN.commit()
     try:
-        await bot.send_message(uid, f"❌ <b>Заказ #{oid} отклонен.</b>\nОплата не найдена. Напишите нам в поддержку ({SAFE_SUPPORT_USER}).", request_timeout=REQ_TIMEOUT)
+        await bot.send_message(
+            uid,
+            f"❌ <b>Заказ #{oid} отклонён.</b>\n"
+            f"Платёж не обнаружен или чек нечитаем. Напишите нам в поддержку: {SAFE_SUPPORT_USER}.",
+            request_timeout=REQ_TIMEOUT,
+        )
     except Exception:
         pass
     try:
@@ -1571,8 +2842,23 @@ async def render_admin(target):
             u_cnt = (await cur.fetchone())[0]
         async with DB_CONN.execute("SELECT COUNT(*), COALESCE(SUM(price), 0) FROM orders WHERE status = 'completed'") as cur:
             o_cnt, rev = await cur.fetchone()
-    text = f"⚙️ <b>Панель управления • Bombych Store</b>\n━━━━━━━━━━━━━━━━━━━━\n👥 <b>Клиентов в базе:</b> <code>{u_cnt}</code>\n✅ <b>Выполнено заказов:</b> <code>{o_cnt}</code>\n💰 <b>Общая выручка:</b> <code>{rev:.0f} ₽</code>"
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"👥 Участники ({u_cnt})", callback_data="adm_users_0")], [InlineKeyboardButton(text="➕ Добавить товар", callback_data="adm_add_item"), InlineKeyboardButton(text="📢 Рассылка", callback_data="adm_broadcast")], [InlineKeyboardButton(text="🏠 Главное меню", callback_data="nav_home")]])
+        async with DB_CONN.execute("SELECT COUNT(*) FROM orders WHERE status = 'checking'") as cur:
+            chk_cnt = (await cur.fetchone())[0]
+    text = (
+        f"⚙️ <b>Панель управления • Bombych Store</b>\n\n"
+        f"<blockquote>👥 <b>Клиентов в базе:</b> <code>{u_cnt}</code>\n"
+        f"🔎 <b>Чеков на проверке:</b> <code>{chk_cnt}</code>\n"
+        f"✅ <b>Выполнено заказов:</b> <code>{o_cnt}</code>\n"
+        f"💰 <b>Общая выручка:</b> <code>{rev:.0f} ₽</code></blockquote>"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"👥 Участники ({u_cnt})", callback_data="adm_users_0")],
+        [
+            InlineKeyboardButton(text="➕ Добавить товар", callback_data="adm_add_item"),
+            InlineKeyboardButton(text="📢 Рассылка", callback_data="adm_broadcast"),
+        ],
+        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="nav_home")],
+    ])
     await show_screen(target, "main.jpg", text, kb)
 
 
@@ -1606,7 +2892,7 @@ async def cb_adm_users(c: CallbackQuery, state: FSMContext):
     if nav:
         b.row(*nav)
     b.row(InlineKeyboardButton(text="⚙️ В админку", callback_data="nav_admin"), InlineKeyboardButton(text="🏠 Меню", callback_data="nav_home"))
-    await show_screen(c, "profile.jpg", f"👥 <b>Участники • Всего: {total}</b> (стр. {page + 1}/{tp})\n━━━━━━━━━━━━━━━━━━━━\n<blockquote>" + ("\n".join(lines) or "<i>Пусто</i>") + "</blockquote>", b.as_markup())
+    await show_screen(c, "profile.jpg", f"👥 <b>Участники • Всего: {total}</b> (стр. {page + 1}/{tp})\n\n<blockquote>" + ("\n".join(lines) or "<i>Пусто</i>") + "</blockquote>", b.as_markup())
 
 
 @router.callback_query(F.data == "noop")
@@ -1637,7 +2923,16 @@ async def cb_adm_user_card(c: CallbackQuery, state: FSMContext, bot: Bot):
     except Exception:
         pass
     cu = _clean_username(uname)
-    cap = f"👤 <b>Карточка участника</b>\n━━━━━━━━━━━━━━━━━━━━\n📛 <b>Имя:</b> {html.escape(fname or 'Гость')}\n🔗 <b>Юзернейм:</b> {'@' + html.escape(cu) if cu else '<i>нет</i>'}\n🆔 <b>ID:</b> <code>{uid}</code>\n📅 <b>В боте с:</b> <code>{joined or '—'}</code>\n\n<blockquote>💰 <b>Баланс:</b> <code>{bal:.0f} ₽</code>\n📦 <b>Заказов всего / выдано:</b> <code>{tot_o} / {done_o or 0}</code>\n💎 <b>Сумма покупок:</b> <code>{spent:.0f} ₽</code></blockquote>"
+    cap = (
+        f"👤 <b>Карточка участника</b>\n\n"
+        f"📛 <b>Имя:</b> {html.escape(fname or 'Гость')}\n"
+        f"🔗 <b>Юзернейм:</b> {'@' + html.escape(cu) if cu else '<i>нет</i>'}\n"
+        f"🆔 <b>ID:</b> <code>{uid}</code>\n"
+        f"📅 <b>В боте с:</b> <code>{joined or '—'}</code>\n\n"
+        f"<blockquote>💰 <b>Баланс:</b> <code>{bal:.0f} ₽</code>\n"
+        f"📦 <b>Заказов всего / выдано:</b> <code>{tot_o} / {done_o or 0}</code>\n"
+        f"💎 <b>Сумма покупок:</b> <code>{spent:.0f} ₽</code></blockquote>"
+    )
     btns = [[InlineKeyboardButton(text=f"💬 Написать @{cu}", url=f"https://t.me/{cu}")]] if cu else []
     btns.append([InlineKeyboardButton(text="⬅️ К списку", callback_data=f"adm_users_{page}"), InlineKeyboardButton(text="⚙️ Админка", callback_data="nav_admin")])
     await show_dynamic_photo(c, avatar_fid, "profile.jpg", cap, InlineKeyboardMarkup(inline_keyboard=btns))
@@ -1653,7 +2948,7 @@ async def cb_adm_add_item(c: CallbackQuery):
         b.button(text=f"FN: {RAM_CATS[cid]['short_name']}" if cid in FORTNITE_CAT_IDS else RAM_CATS[cid]["short_name"], callback_data=f"admcat_{cid}")
     b.adjust(2)
     b.row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="nav_admin"))
-    await c.message.answer("📂 <b>Выберите категорию:</b>", reply_markup=b.as_markup(), request_timeout=REQ_TIMEOUT)
+    await c.message.answer("📂 <b>Выберите категорию для нового товара:</b>", reply_markup=b.as_markup(), request_timeout=REQ_TIMEOUT)
 
 
 @router.callback_query(F.data.startswith("admcat_"))
@@ -1670,7 +2965,7 @@ async def cb_adm_pick_cat(c: CallbackQuery, state: FSMContext):
 async def adm_set_fname(m: Message, state: FSMContext):
     await state.update_data(fname=(m.text or "").strip())
     await state.set_state(AdminFlow.add_short_btn)
-    await m.answer("🔘 Введите <b>короткое название для кнопки</b>:", request_timeout=REQ_TIMEOUT)
+    await m.answer("🔘 Введите <b>короткое название для кнопки</b> (например: <code>💎 1000 ВБ</code>):", request_timeout=REQ_TIMEOUT)
 
 
 @router.message(AdminFlow.add_short_btn)
@@ -1684,17 +2979,24 @@ async def adm_set_sbtn(m: Message, state: FSMContext):
 async def adm_save_product(m: Message, state: FSMContext):
     parts = (m.text or "").replace(",", ".").split()
     try:
-        old_p, new_p = (int(float(parts[0])), int(float(parts[1]))) if len(parts) >= 2 else (int(float(parts[0])), max(10, int(round(float(parts[0]) * 0.8))))
+        if len(parts) >= 2:
+            old_p, new_p = int(float(parts[0])), int(float(parts[1]))
+        else:
+            new_p = int(float(parts[0]))
+            old_p = int(round(new_p * 1.25))
     except (ValueError, IndexError):
-        return await m.answer("⚠️ Введите число:", request_timeout=REQ_TIMEOUT)
+        return await m.answer("⚠️ Введите корректное число:", request_timeout=REQ_TIMEOUT)
     d = await state.get_data()
     await state.clear()
-    lbl = f"{d['sbtn']} • {new_p}₽"
+    lbl = _format_btn_price(d["sbtn"], new_p)
     async with DB_LOCK:
-        await DB_CONN.execute("INSERT INTO products (category_id, full_name, btn_label, old_price, price, image_name) VALUES (?, ?, ?, ?, ?, ?)", (d["cid"], d["fname"], lbl, old_p, new_p, RAM_CATS.get(d["cid"], {}).get("image_name", "catalog.jpg")))
+        await DB_CONN.execute(
+            "INSERT INTO products (category_id, full_name, btn_label, old_price, price, image_name) VALUES (?, ?, ?, ?, ?, ?)",
+            (d["cid"], d["fname"], lbl, old_p, new_p, RAM_CATS.get(d["cid"], {}).get("image_name", "catalog.jpg")),
+        )
         await DB_CONN.commit()
     await reload_catalog_cache()
-    await m.answer(f"✅ Товар <b>{html.escape(d['fname'])}</b> добавлен ({new_p}₽)!", request_timeout=REQ_TIMEOUT)
+    await m.answer(f"✅ Товар <b>{html.escape(d['fname'])}</b> добавлен (<code>{new_p} ₽</code>)!", request_timeout=REQ_TIMEOUT)
 
 
 @router.callback_query(F.data == "adm_broadcast")
@@ -1703,7 +3005,11 @@ async def cb_broadcast(c: CallbackQuery, state: FSMContext):
         return await _quick_answer(c)
     asyncio.create_task(_quick_answer(c))
     await state.set_state(AdminFlow.waiting_broadcast)
-    await c.message.answer("📢 Введите текст рассылки:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Отмена", callback_data="nav_admin")]]), request_timeout=REQ_TIMEOUT)
+    await c.message.answer(
+        "📢 Введите текст рассылки для всех пользователей:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Отмена", callback_data="nav_admin")]]),
+        request_timeout=REQ_TIMEOUT,
+    )
 
 
 @router.message(AdminFlow.waiting_broadcast)
@@ -1715,19 +3021,19 @@ async def run_broadcast(m: Message, state: FSMContext, bot: Bot):
     txt, sent = html.escape(m.text or ""), 0
     for (uid,) in users:
         try:
-            await bot.send_message(uid, f"📢 <b>Новости • Bombych Store</b>\n\n{txt}", request_timeout=8)
+            await bot.send_message(uid, f"💜 <b>Новости • Bombych Store</b>\n\n{txt}", request_timeout=8)
             sent += 1
             await asyncio.sleep(0.05)
         except Exception:
             pass
-    await m.answer(f"✅ Рассылка доставлена <b>{sent}</b> клиентам.", request_timeout=REQ_TIMEOUT)
+    await m.answer(f"✅ Рассылка успешно доставлена <b>{sent}</b> пользователям.", request_timeout=REQ_TIMEOUT)
 
 
 @router.error()
 async def global_error_handler(event: ErrorEvent):
     logging.exception(f"Ошибка: {event.exception}")
     if event.update.callback_query:
-        await _quick_answer(event.update.callback_query, "⚠️ Временный сбой, нажмите ещё раз.")
+        await _quick_answer(event.update.callback_query, "⚠️ Временный сбой, попробуйте ещё раз.")
 
 
 async def main():
@@ -1746,21 +3052,21 @@ async def main():
 
     await bot.set_my_commands([
         BotCommand(command="start", description="🏠 Главное меню"),
-        BotCommand(command="catalog", description="🛒 Каталог"),
-        BotCommand(command="profile", description="👤 Профиль"),
-        BotCommand(command="ref", description="👥 Рефералка"),
-        BotCommand(command="xbox", description="🧶 Привязка Xbox"),
-        BotCommand(command="info", description="ℹ️ Информация"),
-        BotCommand(command="rules", description="📕 Правила"),
+        BotCommand(command="catalog", description="🛍 Каталог товаров"),
+        BotCommand(command="profile", description="👤 Личный кабинет"),
+        BotCommand(command="ref", description="💎 Рефералка 25%"),
+        BotCommand(command="info", description="ℹ️ О магазине и гарантии"),
+        BotCommand(command="xbox", description="🔗 Привязка Xbox"),
+        BotCommand(command="rules", description="📕 Правила магазина"),
         BotCommand(command="terms", description="📄 Соглашение"),
-        BotCommand(command="privacy", description="🔒 Политика"),
-        BotCommand(command="support", description="🆘 Поддержка"),
+        BotCommand(command="privacy", description="🔒 Конфиденциальность"),
+        BotCommand(command="support", description="💬 Поддержка"),
     ], scope=BotCommandScopeDefault())
 
     dp = Dispatcher()
     dp.include_router(router)
     await bot.delete_webhook(drop_pending_updates=True)
-    logging.info(f"Bombych Store v18.1 (@{BOT_USERNAME}) успешно запущен!")
+    logging.info(f"Bombych Store v20.0 (@{BOT_USERNAME}) успешно запущен!")
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types(), polling_timeout=10)
     finally:
